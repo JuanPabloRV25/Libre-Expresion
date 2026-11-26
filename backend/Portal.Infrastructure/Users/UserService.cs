@@ -24,6 +24,13 @@ public sealed class UserService(
     TimeProvider timeProvider,
     IConfiguration configuration) : IUserService
 {
+    public async Task<IReadOnlyList<UserRoleDto>> ListRoleOptionsAsync(
+        CancellationToken cancellationToken = default) =>
+        await dbContext.Roles.AsNoTracking()
+            .OrderBy(role => role.Name)
+            .Select(role => new UserRoleDto(role.Id, role.Name!, role.IsActive, role.IsSystem))
+            .ToArrayAsync(cancellationToken);
+
     public async Task<IReadOnlyList<UserDto>> ListAsync(
         string? search,
         bool? isActive,
@@ -645,7 +652,7 @@ public sealed class UserService(
         var actorIsSuperadmin = actorRoles.Any(role =>
             role.IsSystem
             && role.Name == DatabaseSeeder.SuperadminRoleName);
-        if (roles.Any(role => role.IsSystem) && !actorIsSuperadmin)
+        if (roles.Any(role => role.Name == DatabaseSeeder.SuperadminRoleName) && !actorIsSuperadmin)
         {
             return RoleAssignmentForbidden();
         }
@@ -667,6 +674,19 @@ public sealed class UserService(
         var actorPermissionSet = actorPermissionCodes.ToHashSet(StringComparer.Ordinal);
         if (requireAssignmentPermission
             && !actorPermissionSet.Contains(PermissionCodes.UsersAssignRoles))
+        {
+            return RoleAssignmentForbidden();
+        }
+
+        // Administrators may provision operational roles without receiving their
+        // business permissions. Superadmin remains protected by the check above.
+        var actorIsAdministrator = actorRoles.Any(role => role.Name == "Administrador");
+        if (actorIsAdministrator && actorPermissionSet.Contains(PermissionCodes.UsersAssignRoles))
+        {
+            return null;
+        }
+
+        if (roles.Any(role => role.IsSystem) && !actorIsSuperadmin)
         {
             return RoleAssignmentForbidden();
         }

@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 using Portal.Domain.Permissions;
 using Portal.Domain.Commercial.ProductionOrders;
+using Portal.Domain.Financial.Cartera;
 using Portal.Infrastructure.Identity;
 
 namespace Portal.Infrastructure.Persistence.Seeding;
@@ -42,6 +43,12 @@ public sealed class DatabaseSeeder(
         new(PermissionCodes.RolesAssignPermissions, "roles", "assign_permissions", "Asignar permisos a roles"),
         new(PermissionCodes.PermissionsView, "permissions", "view", "Ver permisos"),
         new(PermissionCodes.AuditView, "audit", "view", "Ver auditoría"),
+        new(CarteraPermissions.View, "financial.cartera", "view", "Consultar cartera"),
+        new(CarteraPermissions.Import, "financial.cartera", "import", "Cargar y confirmar cortes de cartera"),
+        new(CarteraPermissions.Export, "financial.cartera", "export", "Descargar informes de cartera"),
+        new(CarteraPermissions.Advisors, "financial.cartera", "advisors", "Administrar asesores de cartera"),
+        new(CarteraPermissions.Communications, "financial.cartera", "communications", "Enviar y consultar comunicaciones de cartera"),
+        new(CarteraPermissions.Collections, "financial.cartera", "collections", "Registrar seguimiento de cobranza"),
         new(CommercialPermissionCodes.OrdersView, "commercial.production_orders", "view", "Ver órdenes de producción"),
         new(CommercialPermissionCodes.OrdersCreate, "commercial.production_orders", "create", "Crear órdenes de producción"),
         new(CommercialPermissionCodes.OrdersEditCommercial, "commercial.production_orders", "edit_commercial", "Editar información comercial"),
@@ -53,9 +60,18 @@ public sealed class DatabaseSeeder(
         new(CommercialPermissionCodes.OrdersEditProduction, "commercial.production_orders", "edit_production", "Diligenciar información productiva"),
         new(CommercialPermissionCodes.OrdersComplete, "commercial.production_orders", "complete", "Finalizar órdenes de producción"),
         new(CommercialPermissionCodes.OrdersManage, "commercial.production_orders", "manage", "Administrar todas las órdenes"),
+        new(CommercialPermissionCodes.OrdersDelete, "commercial.production_orders", "delete", "Mover órdenes a la papelera (requiere Ver órdenes)"),
+        new(CommercialPermissionCodes.OrdersRestore, "commercial.production_orders", "restore", "Restaurar órdenes de la papelera (requiere Ver órdenes)"),
+        new(Portal.Domain.Commercial.Reports.ReportPermissionCodes.Delete, "commercial.reports", "delete", "Mover informes mensuales a la papelera (requiere Ver reportes)"),
+        new(Portal.Domain.Commercial.Reports.ReportPermissionCodes.Restore, "commercial.reports", "restore", "Restaurar informes mensuales (requiere Ver reportes)"),
+        new(Portal.Domain.Commercial.Reports.ReportPermissionCodes.DeleteRows, "commercial.reports", "delete_rows", "Mover filas de informes mensuales a la papelera (requiere Ver reportes)"),
+        new(Portal.Domain.Commercial.Reports.ReportPermissionCodes.RestoreRows, "commercial.reports", "restore_rows", "Restaurar filas de informes mensuales (requiere Ver reportes)"),
         new(Portal.Domain.Commercial.Reports.ReportPermissionCodes.View, "commercial.reports", "view", "Ver reportes comerciales"),
         new(Portal.Domain.Commercial.Reports.ReportPermissionCodes.Edit, "commercial.reports", "edit", "Preparar y revisar reportes comerciales"),
         new(Portal.Domain.Commercial.Reports.ReportPermissionCodes.Export, "commercial.reports", "export", "Descargar reportes comerciales"),
+        new(Portal.Domain.Commercial.Reports.ReportPermissionCodes.ViewAll, "commercial.reports", "view_all", "Consultar todos los informes y las metas compartidas de Comercial (requiere Ver reportes)"),
+        new(Portal.Domain.Commercial.Reports.ReportPermissionCodes.EditAll, "commercial.reports", "edit_all", "Editar informes y Control compartidos (requiere Ver todos y Preparar reportes)"),
+        new(Portal.Domain.Commercial.Reports.ReportPermissionCodes.ManageTargets, "commercial.reports", "manage_targets", "Gestionar metas generales y por asesor de cada mes (requiere Ver reportes y Ver todos para metas compartidas)"),
     ];
 
     public async Task SeedAsync(
@@ -84,6 +100,12 @@ public sealed class DatabaseSeeder(
             await EnsureCommercialRolesAsync(permissions, cancellationToken);
 
             var superadminUser = await EnsureSuperadminUserAsync(settings);
+
+            if (!await dbContext.Set<Portal.Domain.Commercial.Reports.CommercialReportWorkspace>().AnyAsync(cancellationToken))
+            {
+                dbContext.Add(new Portal.Domain.Commercial.Reports.CommercialReportWorkspace { CustodianUserId = superadminUser.Id });
+                await dbContext.SaveChangesAsync(cancellationToken);
+            }
 
             await EnsureSuperadminUserRoleAsync(
                 superadminUser,
@@ -120,7 +142,7 @@ public sealed class DatabaseSeeder(
     private async Task<IReadOnlyList<Permission>> SynchronizePermissionsAsync(
         CancellationToken cancellationToken)
     {
-        var codes = PermissionCodes.All.Concat(CommercialPermissionCodes.All).ToArray();
+        var codes = PermissionCodes.All.Concat(CommercialPermissionCodes.All).Concat(CarteraPermissions.All).ToArray();
         var permissionsByCode = await dbContext.Permissions
             .Where(permission => codes.Contains(permission.Code))
             .ToDictionaryAsync(permission => permission.Code, StringComparer.Ordinal, cancellationToken);
@@ -256,6 +278,8 @@ public sealed class DatabaseSeeder(
     {
         var agent = await roleManager.FindByNameAsync(CommercialAgentRoleName);
         var legacy = await roleManager.FindByNameAsync("Comercial");
+        var initializeAgent = agent is null && legacy is null;
+        var initializeAssistant = await roleManager.FindByNameAsync(CommercialAssistantRoleName) is null;
         if (agent is not null && legacy is not null)
         {
             throw new InvalidOperationException(
@@ -280,7 +304,9 @@ public sealed class DatabaseSeeder(
             CommercialAssistantRoleName,
             "Única responsable de revisar el paquete comercial antes de enviarlo a Producción.");
 
-        await SynchronizeRolePermissionsAsync(agent, permissions,
+        // Defaults provision new roles only. Subsequent provisioning must not
+        // undo an administrator's delegated or revoked commercial permissions.
+        if (initializeAgent) await SynchronizeRolePermissionsAsync(agent, permissions,
         [
             CommercialPermissionCodes.OrdersView,
             CommercialPermissionCodes.OrdersCreate,
@@ -289,7 +315,7 @@ public sealed class DatabaseSeeder(
             CommercialPermissionCodes.OrdersViewProduction,
             CommercialPermissionCodes.OrdersSubmitForReview,
         ], cancellationToken);
-        await SynchronizeRolePermissionsAsync(assistant, permissions,
+        if (initializeAssistant) await SynchronizeRolePermissionsAsync(assistant, permissions,
         [
             CommercialPermissionCodes.OrdersView,
             CommercialPermissionCodes.OrdersViewProduction,
@@ -298,6 +324,8 @@ public sealed class DatabaseSeeder(
             Portal.Domain.Commercial.Reports.ReportPermissionCodes.View,
             Portal.Domain.Commercial.Reports.ReportPermissionCodes.Edit,
             Portal.Domain.Commercial.Reports.ReportPermissionCodes.Export,
+            Portal.Domain.Commercial.Reports.ReportPermissionCodes.ViewAll,
+            Portal.Domain.Commercial.Reports.ReportPermissionCodes.EditAll,
         ], cancellationToken);
     }
 

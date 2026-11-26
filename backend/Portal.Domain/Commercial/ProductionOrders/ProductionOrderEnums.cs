@@ -9,6 +9,8 @@ public enum ProductionOrderStatus
     InProduction,
     Completed,
     Cancelled,
+    ExternalDeliveryPending,
+    ExternalProduction,
 }
 
 public enum ProductionOrderDocumentType

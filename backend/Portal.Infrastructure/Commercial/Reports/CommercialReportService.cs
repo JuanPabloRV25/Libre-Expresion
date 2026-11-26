@@ -20,36 +20,56 @@ public sealed partial class CommercialReportService(ApplicationDbContext db, ICu
             throw new ReportValidationException("No tienes permiso para realizar esta acción.", 403);
         return user;
     }
-    private static bool Global(CurrentUserInfo user) => user.Permissions.Contains(CommercialPermissionCodes.OrdersManage);
-    private async Task<CommercialReport> Report(Guid id, CurrentUserInfo user, CancellationToken ct)
+    private static bool Global(CurrentUserInfo user) => CommercialReportAccess.ReadAll(user);
+    private async Task<CommercialReport> Report(Guid id, CurrentUserInfo user, CancellationToken ct, bool history = true, bool write = false)
     {
-        var report = await db.Set<CommercialReport>().SingleOrDefaultAsync(r => r.Id == id, ct);
-        if (report is null || report.OwnerUserId != user.Id && !Global(user)) throw new ReportValidationException("No se encontró el reporte.", 404);
+        var query = db.Set<CommercialReport>().AsQueryable();
+        if (!Global(user)) query = query.Where(r => r.OwnerUserId == user.Id);
+        if (history) query = query.Include(r => r.HistorySnapshot).ThenInclude(s => s!.Entries);
+        var report = await query.SingleOrDefaultAsync(r => r.Id == id, ct);
+        if (report is null) throw new ReportValidationException("No se encontró el reporte.", 404);
+        if (write && !CommercialReportAccess.CanEdit(user, report.OwnerUserId))
+            throw new ReportValidationException("No tienes permiso para editar este informe compartido.", 403);
         return report;
     }
-    private static SalesReportData Data(CommercialReport report) =>
-        ReportInvoicePolicy.ApplyDefaults(JsonSerializer.Deserialize<SalesReportData>(report.DataJson, Json)!);
+    private static SalesReportData Data(CommercialReport report, bool history = true)
+    {
+        var data = ReportInvoicePolicy.ApplyDefaults(JsonSerializer.Deserialize<SalesReportData>(report.DataJson, Json)!);
+        if (history && report.HistorySnapshotId.HasValue && data.Preparation is not null)
+            data.Preparation.History = HistorySnapshotStore.Read<OpRecordDto>(report.HistorySnapshot, HistorySnapshotStore.SalesKind);
+        return data;
+    }
     private static ReportDto Dto(CommercialReport report, SalesReportData? data = null, CurrentUserInfo? user = null)
     {
         data ??= Data(report);
+        var legacyGroups = data.Preparation is null ? SalesReportEngine.Groups(data) : null;
+        var legacyControls = legacyGroups is null ? null : SalesReportEngine.Controls(data, legacyGroups);
+        if (data.TrashedRows is { Count: > 0 })
+        {
+            // The recycle bin is read through its own permission-checked API.
+            data = JsonSerializer.Deserialize<SalesReportData>(JsonSerializer.Serialize(data, Json), Json)!;
+            data.TrashedRows = null;
+        }
         ReportInvoicePolicy.ApplyDefaults(data);
-        var canEdit = user?.Permissions.Contains(ReportPermissionCodes.Edit) == true;
+        var canEdit = user is not null && CommercialReportAccess.CanEdit(user, report.OwnerUserId);
         var canDownload = user?.Permissions.Contains(ReportPermissionCodes.Export) == true;
         if (data.Preparation is { } prepared)
         {
             var summary = ReportReviewPolicy.Summary(data);
             if (prepared.Review is not null) prepared.Review.Summary = summary;
-            var canApprove = canEdit && prepared.RuleVersion >= 3 && prepared.Review is not null && prepared.Rows.Count > 0 && summary.PendingCases == 0;
+            var canApprove = canEdit && prepared.RuleVersion >= 3 && prepared.Review is not null
+                && (prepared.Rows.Count > 0 || prepared.EmptyByDeletion && !ReportReviewPolicy.IsApproved(prepared, report.Version)) && summary.PendingCases == 0;
             var canFinal = canDownload && prepared.RuleVersion >= 3 && prepared.Review is not null && prepared.Rows.Count > 0
                 && summary.PendingCases == 0 && ReportReviewPolicy.IsApproved(prepared, report.Version);
             return new(report.Id, report.Name, report.Version, report.UpdatedAt, report.LastExportedVersion, data,
-                prepared.Rows.ToArray(), [], canFinal, canDownload && prepared.Rows.Count > 0, canApprove, canFinal);
+                prepared.Rows.ToArray(), [], canFinal, canDownload && prepared.Rows.Count > 0, canApprove, canFinal)
+                { HistorySnapshotId = report.HistorySnapshotId, CreatedAt = report.CreatedAt, CanEdit = canEdit };
         }
-        var groups = SalesReportEngine.Groups(data); var controls = SalesReportEngine.Controls(data, groups);
+        var groups = legacyGroups!; var controls = legacyControls!;
         // Earlier snapshots remain editable and downloadable as marked drafts. They
         // cannot acquire a final approval merely because their legacy checks pass.
         return new(report.Id, report.Name, report.Version, report.UpdatedAt, report.LastExportedVersion, data, groups, controls,
-            false, canDownload && groups.Length > 0, false, false);
+            false, canDownload && groups.Length > 0, false, false) { HistorySnapshotId = report.HistorySnapshotId, CreatedAt = report.CreatedAt, CanEdit = canEdit };
     }
     private void Audit(CurrentUserInfo user, Guid id, string action, object? detail = null)
     {
@@ -76,15 +96,21 @@ public sealed partial class CommercialReportService(ApplicationDbContext db, ICu
     public async Task<ReportSummary[]> List(CancellationToken ct)
     {
         var user = await User(ReportPermissionCodes.View, ct);
+        var numbers = await ReportNumbers(ct);
         var query = db.Set<CommercialReport>().AsNoTracking();
         if (!Global(user)) query = query.Where(r => r.OwnerUserId == user.Id);
-        return await query.OrderByDescending(r => r.UpdatedAt).Select(r => new ReportSummary(r.Id, r.Name, r.Version, r.UpdatedAt, r.LastExportedVersion)).ToArrayAsync(ct);
+        var reports = await query.OrderByDescending(r => r.UpdatedAt).ThenBy(r => r.Id)
+            .Select(r => new ReportSummary(r.Id, r.Name, r.Version, r.UpdatedAt, r.LastExportedVersion) { CreatedAt = r.CreatedAt }).ToArrayAsync(ct);
+        if (reports.Any(r => !numbers.ContainsKey(r.Id))) numbers = await ReportNumbers(ct);
+        return reports.Select(r => r with { ReportNumber = numbers[r.Id] }).ToArray();
     }
-    public async Task<ReportDto> Get(Guid id, CancellationToken ct)
+    public Task<ReportDto> Get(Guid id, CancellationToken ct) => GetCore(id, true, ct);
+    private async Task<ReportDto> GetCore(Guid id, bool history, CancellationToken ct)
     {
         var user = await User(ReportPermissionCodes.View, ct);
-        var report = await Report(id, user, ct);
-        var data = Data(report);
+        var report = await Report(id, user, ct, history);
+        var data = Data(report, history);
+        if (!history && data.Preparation is not null) data.Preparation.History = [];
         var fileFindings = data.Preparation?.Review?.Cases.Where(c => c.Scope == "file")
             .SelectMany(c => c.Findings).Where(f => f.Code == "source_warning" && f.SourceRows.Length == 0).ToArray() ?? [];
         if (fileFindings.Length > 0 && data.SourceWarningEvidence.Count == 0)
@@ -148,9 +174,12 @@ public sealed partial class CommercialReportService(ApplicationDbContext db, ICu
     public Task<ReportDto> Create(byte[] bytes, string fileName, CancellationToken ct) => PrepareReport(bytes, fileName, ct);
     public async Task<ReportDto> Save(Guid id, SaveReportRequest request, CancellationToken ct)
     {
-        var user = await User(ReportPermissionCodes.Edit, ct); var report = await Report(id, user, ct); Version(report, request.Version);
+        var user = await User(ReportPermissionCodes.Edit, ct); var report = await Report(id, user, ct, write: true); Version(report, request.Version);
         var data = Data(report);
         if (data.Preparation is not null) throw new ReportValidationException("Este reporte utiliza la edición del resultado preparado.", 409);
+        var lockedDetails = data.TrashedRows?.SelectMany(t => t.Row.DetailIds).ToHashSet() ?? [];
+        var lockedKeys = data.TrashedRows?.Select(t => t.Row.Key).ToHashSet() ?? [];
+        var lockedEdits = data.Edits.Where(e => lockedKeys.Contains(e.Key)).ToArray();
         if (request.Name is null || request.Details is null || request.Edits is null || request.Documents is null ||
             request.Name.Trim().Length is 0 or > 180 || request.Details.Count != data.Details.Count ||
             request.Details.Select(d => d.Id).Distinct().Count() != data.Details.Count ||
@@ -160,6 +189,14 @@ public sealed partial class CommercialReportService(ApplicationDbContext db, ICu
         foreach (var decision in request.Details)
         {
             var detail = data.Details.Single(d => d.Id == decision.Id);
+            if (lockedDetails.Contains(detail.Id))
+            {
+                if (decision.SelectedOpId != detail.SelectedOpId || decision.UsePortalCode != detail.UsePortalCode ||
+                    decision.Reviewed != detail.Reviewed || decision.Excluded != detail.Excluded || decision.Reason != detail.Reason ||
+                    decision.ManualGroup != detail.ManualGroup || decision.ProductIfMissing is not null && decision.ProductIfMissing != detail.SelectedProduct)
+                    throw new ReportValidationException("Restaura la fila de la papelera antes de modificar sus partidas originales.", 409);
+                continue;
+            }
             if (decision.Reason is null || decision.Reason.Length > 1000 || decision.ManualGroup?.Length > 100) throw new ReportValidationException("El motivo o nombre del grupo supera el tamaño permitido.");
             if (decision.Excluded && string.IsNullOrWhiteSpace(decision.Reason)) throw new ReportValidationException("Indica por qué excluyes el detalle de la fila " + detail.SourceRow + ".");
             if (decision.SelectedOpId is { } opId)
@@ -206,8 +243,8 @@ public sealed partial class CommercialReportService(ApplicationDbContext db, ICu
             data.UnappliedEdits.AddRange(detached);
             data.Warnings.Add("Cambió la agrupación. Los ajustes anteriores están conservados en Ajustes por reconfirmar.");
         }
-        report.Name = request.Name.Trim(); data.Edits = request.Edits.Where(e => keys.Contains(e.Key)).ToList();
-        report.DataJson = JsonSerializer.Serialize(data, Json); report.Version++; report.UpdatedAt = clock.GetUtcNow();
+        report.Name = request.Name.Trim(); data.Edits = request.Edits.Where(e => keys.Contains(e.Key) && !lockedKeys.Contains(e.Key)).Concat(lockedEdits).ToList();
+        await StoreData(report, data, ct); report.Version++; report.UpdatedAt = clock.GetUtcNow();
         Audit(user, report.Id, "commercial.report.saved", new { report.Version, details = request.Details, edits = request.Edits, documents = request.Documents });
         await Commit(ct); return Dto(report, data, user);
     }
@@ -218,8 +255,10 @@ public sealed partial class CommercialReportService(ApplicationDbContext db, ICu
     }
     public async Task<SourceReplacementPreview> Replace(Guid id, int version, byte[] bytes, string fileName, bool confirm, CancellationToken ct)
     {
-        var user = await User(ReportPermissionCodes.Edit, ct); var report = await Report(id, user, ct); Version(report, version);
+        var user = await User(ReportPermissionCodes.Edit, ct); var report = await Report(id, user, ct, write: true); Version(report, version);
         var old = Data(report);
+        if (old.TrashedRows is { Count: > 0 })
+            throw new ReportValidationException("Restaura las filas de la papelera antes de sustituir el archivo de este informe.", 409);
         if (old.Preparation is not null) throw new ReportValidationException("Prepara un nuevo reporte para otro archivo; el resultado actual permanece guardado.", 409);
         var source = Source(bytes, fileName, "manager", report.OwnerUserId, report.Id);
         if (source.Sha256 == old.Sha256) return new(source.FileName, true, old.Details.Count, 0, 0, Dto(report, user: user));
@@ -232,7 +271,7 @@ public sealed partial class CommercialReportService(ApplicationDbContext db, ICu
         if (confirm)
         {
             if (previous is null) db.Add(source);
-            report.DataJson = JsonSerializer.Serialize(incoming, Json); report.Version++; report.UpdatedAt = clock.GetUtcNow();
+            await StoreData(report, incoming, ct); report.Version++; report.UpdatedAt = clock.GetUtcNow();
             Audit(user, report.Id, "commercial.report.source_replaced", new { source.Sha256, retained, added, removed }); await Commit(ct);
         }
         return new(source.FileName, false, retained, added, removed, Dto(report, incoming, user));
@@ -240,7 +279,7 @@ public sealed partial class CommercialReportService(ApplicationDbContext db, ICu
     public async Task<ReportDto> Approve(Guid id, int version, CancellationToken ct)
     {
         var user = await User(ReportPermissionCodes.Edit, ct);
-        var report = await Report(id, user, ct); Version(report, version);
+        var report = await Report(id, user, ct, write: true); Version(report, version);
         var data = Data(report);
         if (data.Preparation?.Review is null)
             throw new ReportValidationException("Este reporte conserva una versión anterior. Puedes descargar un BORRADOR; prepara un nuevo reporte para revisarlo y aprobarlo.", 422);
@@ -250,7 +289,7 @@ public sealed partial class CommercialReportService(ApplicationDbContext db, ICu
         ReportReviewPolicy.Approve(data.Preparation, user.Id.ToString(), nextVersion, clock.GetUtcNow());
         report.Version = nextVersion;
         report.UpdatedAt = clock.GetUtcNow();
-        report.DataJson = JsonSerializer.Serialize(data, Json);
+        await StoreData(report, data, ct);
         Audit(user, report.Id, "commercial.report.approved", new { report.Version,
             approval = data.Preparation.Review.Approvals.Last() });
         await Commit(ct);
@@ -260,6 +299,7 @@ public sealed partial class CommercialReportService(ApplicationDbContext db, ICu
     {
         var user = await User(ReportPermissionCodes.Export, ct); var report = await Report(id, user, ct); Version(report, version);
         var dto = Dto(report, user: user);
+        if (dto.Groups.Length == 0) throw new ReportValidationException("El informe no contiene filas para descargar.", 422);
         if (!dto.CanExportFinal) throw new ReportValidationException("La descarga final requiere resolver los pendientes y aprobar la versión guardada. Puedes descargar un BORRADOR mientras revisas.", 422);
         var bytes = ReportExcel.ExportSales(dto.Groups, dto.Data.Preparation is { } preparation && ReportPreparationEngine.IncompleteTotals(preparation));
         report.LastExportedVersion = report.Version;
@@ -285,8 +325,23 @@ public sealed partial class CommercialReportService(ApplicationDbContext db, ICu
     {
         var user = await User(ReportPermissionCodes.View, ct);
         var source = await db.Set<CommercialReportSource>().AsNoTracking().SingleOrDefaultAsync(s => s.Id == sourceId, ct);
-        if (source is null || source.Kind == "manager" && source.OwnerUserId != user.Id && !Global(user))
+        if (source is null || source.Kind is "manager" or "rmfc-reference" && source.OwnerUserId != user.Id && !Global(user))
             throw new ReportValidationException("No se encontró la fuente.", 404);
+        if (source.Kind == "manager" && source.ReportId.HasValue && !await db.CommercialReports.AnyAsync(r => r.Id == source.ReportId, ct))
+        {
+            // One immutable workbook can legitimately feed several prepared
+            // reports. Retiring one report must preserve the other consumers.
+            var visible = db.CommercialReports.AsNoTracking();
+            if (!Global(user)) visible = visible.Where(r => r.OwnerUserId == user.Id);
+            var referenced = false;
+            await foreach (var raw in visible.Select(r => r.DataJson).AsAsyncEnumerable().WithCancellation(ct))
+            {
+                using var json = JsonDocument.Parse(raw);
+                if (json.RootElement.TryGetProperty("currentSourceId", out var current) && current.TryGetGuid(out var id) && id == source.Id)
+                { referenced = true; break; }
+            }
+            if (!referenced) throw new ReportValidationException("El informe de esta fuente está en la papelera. Restáuralo para descargarla.", 404);
+        }
         return (source.OriginalBytes, source.FileName);
     }
 }

@@ -5,7 +5,7 @@ import AppLayout from '../layouts/AppLayout.vue'
 import PageHeader from '../components/PageHeader.vue'
 import { ApiError } from '../api/httpClient'
 import { rolesService, type ApiRole } from '../services/rolesService'
-import { permissionsService, type ApiPermission } from '../services/permissionsService'
+import { permissionModuleName, permissionsService, type ApiPermission } from '../services/permissionsService'
 
 const route = useRoute()
 const router = useRouter()
@@ -14,9 +14,6 @@ const permissions = ref<ApiPermission[]>([])
 const selected = ref<string[]>([])
 const saving = ref(false)
 const errorMessage = ref('')
-const moduleNames: Record<string, string> = {
-  areas: 'Áreas', users: 'Usuarios', roles: 'Roles', permissions: 'Permisos', audit: 'Auditoría', 'commercial.production_orders': 'Comercial · Órdenes de producción',
-}
 
 onMounted(async () => {
   try {
@@ -32,7 +29,7 @@ onMounted(async () => {
 
 const visiblePermissions = computed(() => permissions.value)
 const grouped = computed(() => visiblePermissions.value.reduce<Record<string, ApiPermission[]>>((result, permission) => {
-  ;(result[moduleNames[permission.module] ?? permission.module] ??= []).push(permission)
+  ;(result[permissionModuleName(permission.module)] ??= []).push(permission)
   return result
 }, {}))
 

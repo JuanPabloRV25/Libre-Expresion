@@ -1,5 +1,15 @@
 import { getJson } from '../api/httpClient'
 
+const permissionModuleNames: Record<string, string> = {
+  areas: 'Áreas', users: 'Usuarios', roles: 'Roles', permissions: 'Permisos', audit: 'Auditoría',
+  'commercial.production_orders': 'Comercial · Órdenes de producción',
+  'commercial.reports': 'Comercial · Reportes',
+}
+
+export function permissionModuleName(module: string): string {
+  return permissionModuleNames[module] ?? module
+}
+
 export interface ApiPermission {
   id: string
   code: string

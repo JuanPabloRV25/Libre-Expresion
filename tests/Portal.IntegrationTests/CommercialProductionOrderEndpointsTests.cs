@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using NPOI.XSSF.UserModel;
 using Portal.Domain.Commercial.ProductionOrders;
 using Portal.Domain.Permissions;
+using Portal.Application.Commercial.ProductionOrders;
 using Portal.Infrastructure.Identity;
 using Portal.Infrastructure.Persistence;
 using Portal.Infrastructure.Persistence.Seeding;
@@ -57,10 +58,10 @@ public sealed partial class CommercialProductionOrderEndpointsTests
         var missingOrderNumberError = await missingOrderNumber.Content.ReadFromJsonAsync<JsonElement>();
         Assert.True(missingOrderNumberError.GetProperty("errors").TryGetProperty("customerOrderNumber", out _));
 
-        var submit = await SendWithCsrfAsync(reviewerClient, HttpMethod.Post, $"/api/commercial/production-orders/{orderId}/submit", new { version, customerOrderNumber = "PED-2048" });
+        var submit = await SendWithCsrfAsync(reviewerClient, HttpMethod.Post, $"/api/commercial/production-orders/{orderId}/submit", new { version, customerOrderNumber = "PED-2048", supplierEmail = "supplier@example.test", requestKey = Guid.NewGuid() });
         Assert.True(submit.IsSuccessStatusCode, $"{submit.StatusCode}: {await submit.Content.ReadAsStringAsync()} (created version {version})");
         var submitted = await submit.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal("readyForProduction", submitted.GetProperty("status").GetString());
+        Assert.Equal("externalDeliveryPending", submitted.GetProperty("status").GetString());
         Assert.Equal("PED-2048", submitted.GetProperty("commercial").GetProperty("customerOrderNumber").GetString());
         using (var reportScope = factory.Services.CreateScope())
         {
@@ -70,6 +71,12 @@ public sealed partial class CommercialProductionOrderEndpointsTests
             Assert.Equal(submitted.GetProperty("version").GetInt32(), captured.OrderVersion);
         }
         version = submitted.GetProperty("version").GetInt32();
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendWithCsrfAsync(client, HttpMethod.Post,
+            $"/api/commercial/production-orders/{orderId}/receive", new { version })).StatusCode);
+        // Continue coverage of orders dispatched before external delivery existed.
+        // This explicit synthetic fixture is not an application transition.
+        await SeedLegacyProductionStatusAsync(factory, orderId);
 
         var receive = await SendWithCsrfAsync(client, HttpMethod.Post, $"/api/commercial/production-orders/{orderId}/receive", new { version });
         Assert.Equal(HttpStatusCode.OK, receive.StatusCode);
@@ -353,9 +360,12 @@ public sealed partial class CommercialProductionOrderEndpointsTests
             assistantClient,
             HttpMethod.Post,
             $"/api/commercial/production-orders/{orderId}/submit",
-            new { version, customerOrderNumber = "PED-ROLE-2048" });
+            new { version, customerOrderNumber = "PED-ROLE-2048", supplierEmail = "supplier@example.test", requestKey = Guid.NewGuid() });
         Assert.Equal(HttpStatusCode.OK, approve.StatusCode);
         version = (await approve.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("version").GetInt32();
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await productionClient.GetAsync($"/api/commercial/production-orders/{orderId}")).StatusCode);
+        await SeedLegacyProductionStatusAsync(factory, orderId);
 
         Assert.Equal(HttpStatusCode.OK, (await productionClient.GetAsync($"/api/commercial/production-orders/{orderId}")).StatusCode);
         Assert.Equal(
@@ -583,15 +593,29 @@ public sealed partial class CommercialProductionOrderEndpointsTests
         var order = await context.ProductionOrders.SingleAsync(candidate => candidate.Id == orderId);
         order.PurchaseOrderApplicability = DocumentApplicabilityStatus.NotApplicable;
         order.DesignApplicability = DocumentApplicabilityStatus.NotApplicable;
+        var storage = scope.ServiceProvider.GetRequiredService<IProductionOrderDocumentStorage>();
+        await using var file = new MemoryStream(Encoding.UTF8.GetBytes("%PDF-1.4\nSynthetic quotation fixture\n%%EOF"));
+        var stored = await storage.SaveAsync(orderId, new UploadedFileCommand("cotizacion.pdf", "application/pdf", file.Length, file));
         context.ProductionOrderDocuments.Add(new ProductionOrderDocument
         {
             Id = Guid.NewGuid(), ProductionOrderId = orderId, Type = ProductionOrderDocumentType.Quotation,
             Applicability = DocumentApplicabilityStatus.Attached, OriginalFileName = "cotizacion.pdf",
-            StorageKey = $"tests/{Guid.NewGuid():N}.pdf", ContentType = "application/pdf", Size = 100,
-            Sha256 = new string('a', 64), IsActive = true, UploadedByUserId = order.CommercialOwnerUserId,
+            StorageKey = stored.StorageKey, ContentType = stored.ContentType, Size = stored.Size,
+            Sha256 = stored.Sha256, IsActive = true, UploadedByUserId = order.CommercialOwnerUserId,
             UploadedAt = DateTimeOffset.UtcNow,
         });
         await context.SaveChangesAsync();
+    }
+
+    private static async Task SeedLegacyProductionStatusAsync(PortalApiFactory factory, Guid orderId)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        db.RemoveRange(await db.Set<ExternalProductionDelivery>().Where(d => d.ProductionOrderId == orderId).ToArrayAsync());
+        var order = await db.ProductionOrders.SingleAsync(o => o.Id == orderId);
+        order.Status = ProductionOrderStatus.ReadyForProduction;
+        order.CurrentAssigneeUserId = null;
+        await db.SaveChangesAsync();
     }
 
     private static async Task<(Guid Id, string Document)> SeedSuperadminAsync(PortalApiFactory factory)

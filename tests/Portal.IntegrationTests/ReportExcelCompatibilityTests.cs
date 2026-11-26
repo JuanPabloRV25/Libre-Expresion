@@ -98,7 +98,7 @@ public sealed class ReportExcelCompatibilityTests
     [InlineData(true, false, true)]
     [InlineData(true, true, false)]
     [InlineData(true, true, true)]
-    public void Each_export_variant_has_no_added_ooxml_diagnostics_and_preserves_chart_parts(
+    public void Each_export_variant_is_valid_ooxml_with_only_VENTAS_and_no_chart_parts(
         bool draft, bool previousVersion, bool incompleteTotals)
     {
         SalesGroup[] rows =
@@ -109,25 +109,30 @@ public sealed class ReportExcelCompatibilityTests
                 250m, "Dato manual", "Línea B", "Comercial B", ["Detalle independiente"], ["detail-c"], [], false)
         ];
         var bytes = ReportExcel.ExportSales(rows, incompleteTotals, draft, previousVersion);
-        AssertNativeCompatibility(bytes);
+        AssertNativeCompatibility(bytes, ventasOnly: true);
         var exported = ReadParts(bytes);
         AssertPackageRelationships(exported);
         AssertRequiresPrefixes(exported);
-        var templateCharts = ReadParts(EmbeddedTemplate()).Where(part => part.Key.StartsWith("xl/charts/", StringComparison.Ordinal))
-            .ToDictionary(part => part.Key, part => part.Value);
-        Assert.NotEmpty(templateCharts);
-        Assert.Equal(templateCharts.Keys.Order(StringComparer.Ordinal), exported.Keys.Where(name => name.StartsWith("xl/charts/", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
-        foreach (var (name, content) in templateCharts) Assert.Equal(content, exported[name]);
+        Assert.DoesNotContain(exported.Keys, name => name.StartsWith("xl/charts/", StringComparison.Ordinal));
+        Assert.Single(exported.Keys, name => name.StartsWith("xl/worksheets/", StringComparison.Ordinal) && name.EndsWith(".xml", StringComparison.Ordinal));
+        var strings = Xml(exported, "xl/sharedStrings.xml").Root!.Elements(Spreadsheet + "si").ToArray();
+        var referenced = Xml(exported, "xl/worksheets/sheet1.xml").Descendants(Spreadsheet + "c")
+            .Where(c => (string?)c.Attribute("t") == "s")
+            .Select(c => int.Parse(c.Element(Spreadsheet + "v")!.Value, System.Globalization.CultureInfo.InvariantCulture)).Distinct().Order().ToArray();
+        Assert.Equal(Enumerable.Range(0, strings.Length), referenced);
+        using var book = new NPOI.XSSF.UserModel.XSSFWorkbook(new MemoryStream(bytes));
+        Assert.Equal(1, book.NumberOfSheets); Assert.Equal("VENTAS ", book.GetSheetName(0));
+        Assert.All(book.GetAllNames(), name => Assert.DoesNotContain("#REF!", name.RefersToFormula));
     }
 
-    private static void AssertNativeCompatibility(byte[] bytes)
+    private static void AssertNativeCompatibility(byte[] bytes, bool ventasOnly = false)
     {
         using var stream = new MemoryStream(bytes, writable: false);
         using var document = SpreadsheetDocument.Open(stream, isEditable: false);
         var validator = new OpenXmlValidator(FileFormatVersions.Office2019) { MaxNumberOfErrors = 0 };
         var actual = validator.Validate(document).Select(error => new Diagnostic(error.Id, error.Description,
             error.Part?.Uri.ToString() ?? "", error.Path?.XPath ?? "").Signature).Order(StringComparer.Ordinal).ToArray();
-        Assert.Equal(NativeChartDiagnostics.Select(error => error.Signature).Order(StringComparer.Ordinal).ToArray(), actual);
+        Assert.Equal(ventasOnly ? [] : NativeChartDiagnostics.Select(error => error.Signature).Order(StringComparer.Ordinal).ToArray(), actual);
     }
 
     private static void AssertRequiresPrefixes(Dictionary<string, byte[]> parts)

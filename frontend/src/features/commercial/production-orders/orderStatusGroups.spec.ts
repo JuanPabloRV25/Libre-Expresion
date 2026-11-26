@@ -24,5 +24,6 @@ describe('commercial order status groups', () => {
     expect(normalizeOrderStatusGroup('draft')).toBe('active')
     expect(normalizeOrderStatusGroup('completed')).toBe('closed')
     expect(normalizeOrderStatusGroup(undefined)).toBe('all')
+    expect(normalizeOrderStatusGroup('all')).toBe('all')
   })
 })

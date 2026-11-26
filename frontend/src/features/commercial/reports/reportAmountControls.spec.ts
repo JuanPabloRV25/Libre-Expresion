@@ -55,7 +55,7 @@ describe('saved amount controls', () => {
     for (const html of [await renderEditor(row('automatic')), await renderIncidence(row('automatic'))]) {
       const label = html.includes('aria-label="VALOR_BRUT"') ? 'VALOR_BRUT' : 'Consultar VALOR_BRUT'
       expect(input(html, label)).toContain('readonly')
-      expect(input(html, label)).toContain('value="123.45"')
+      expect(input(html, label)).toContain('value="123,45"')
       if (label === 'VALOR_BRUT') {
         const factura = input(html, 'FACTURA')
         expect(factura).toContain('value="F01"')
@@ -72,7 +72,7 @@ describe('saved amount controls', () => {
     for (const html of [await renderEditor(row('manual', null)), await renderIncidence(row('manual', null))]) {
       const label = html.includes('aria-label="VALOR_BRUT"') ? 'VALOR_BRUT' : 'Corregir VALOR_BRUT'
       expect(input(html, label)).not.toContain('readonly')
-      expect(input(html, label)).toContain('value=""')
+      expect(input(html, label)).toMatch(/\bvalue(?:=""|(?=\s|>))/)
       expect(html).toContain('Manual · varias OP')
       expect(html).toContain('Escribe el total correspondiente')
     }
@@ -81,7 +81,7 @@ describe('saved amount controls', () => {
     for (const html of [await renderEditor(row('validation', null)), await renderIncidence(row('validation', null))]) {
       const label = html.includes('aria-label="VALOR_BRUT"') ? 'VALOR_BRUT' : 'Consultar VALOR_BRUT'
       expect(input(html, label)).toContain('readonly')
-      expect(input(html, label)).toContain('value=""')
+      expect(input(html, label)).toMatch(/\bvalue(?:=""|(?=\s|>))/)
       expect(html).toContain('Manager contiene importes diferentes para una sola OP')
       expect(html).not.toContain('Mantener este importe')
     }
@@ -95,5 +95,14 @@ describe('saved amount controls', () => {
     expect(input(html, 'VALOR_BRUT')).not.toContain('readonly')
     expect(html).not.toContain('Automático · 1 OP')
     expect(input(await renderIncidence(row()), 'Corregir VALOR_BRUT')).not.toContain('readonly')
+  })
+  it('keeps remission amounts manual and omits imported source and historical matching controls', async () => {
+    const remission: SalesGroup = { ...row('remission'), isRemission: true }
+    const html = await renderEditor(remission)
+    expect(input(html, 'VALOR_BRUT')).not.toContain('readonly')
+    expect(html).toContain('Manual · remisión')
+    expect(html).not.toContain('Ver datos de origen')
+    expect(html).not.toContain('Ver referencia histórica')
+    expect(html).toContain('Recuperar datos iniciales')
   })
 })

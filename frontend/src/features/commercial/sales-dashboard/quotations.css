@@ -1,0 +1,47 @@
+.qd-shell { display: grid; gap: 22px; min-width: 0; }
+.dr-shell > [role=tabpanel] { display: grid; gap: 22px; min-width: 0; }
+.qd-shell .dr-two-columns { margin: 0; }
+.qd-shell .dr-chart-card > header .rw-button { flex-shrink: 0; }
+.qd-state-layout { padding: 22px 25px 26px; }
+.qd-shell .qd-daily { margin: 22px 25px; }
+.qd-option-grid { margin: 22px 25px 0; }
+.qd-shell .qd-approved { margin: 20px 25px 25px; }
+.qd-shell .qd-empty { padding: 30px; }
+.qd-empty { display: grid; gap: 16px; justify-items: start; }
+.qd-empty h2, .qd-empty p { margin: 0; }.qd-empty p { color: var(--muted); max-width: 700px; line-height: 1.7; }
+.qd-period-note { margin: -6px 0 0; color: var(--muted); font-size: .85rem; line-height: 1.6; }
+.qd-state-layout { display: grid; grid-template-columns: minmax(120px, 190px) minmax(0, 1fr); align-items: center; gap: 20px; }
+.qd-donut { aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; }.qd-donut > div { width: 72%; aspect-ratio: 1; border-radius: 50%; background: var(--surface); display: flex; flex-direction: column; align-items: center; justify-content: center; }.qd-donut strong { font-size: 2rem; }.qd-donut span { font-size: .78rem; color: var(--muted); }
+.qd-legend { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }.qd-legend button { display: grid; grid-template-columns: 9px minmax(0, 1fr) auto; gap: 9px; align-items: center; width: 100%; border: 0; background: transparent; text-align: left; color: var(--charcoal); font: inherit; font-size: .84rem; cursor: pointer; padding: 5px 0; }.qd-legend i { width: 9px; height: 9px; border-radius: 50%; }.qd-legend span { overflow-wrap: anywhere; }
+.qd-option-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; }.qd-option-grid article { min-width: 0; border: 1px solid var(--line); border-radius: 10px; }.qd-option-grid article strong { font-size: 1.12rem; overflow-wrap: anywhere; }.qd-option-grid small { color: var(--muted); line-height: 1.5; }
+.qd-option-grid article button { display: grid; gap: 12px; width: 100%; height: 100%; padding: 18px 16px; border: 0; border-radius: inherit; background: transparent; color: var(--charcoal); font: inherit; text-align: left; cursor: pointer; }
+.qd-option-grid article button > span { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.qd-option-grid article button:hover:not(:disabled) { background: #fff6ef; }
+.qd-option-grid article button:disabled { cursor: default; }
+.qd-option-grid article button:focus-visible { outline: 2px solid var(--orange); outline-offset: 3px; }
+.qd-hint { position: relative; display: inline-flex; flex-shrink: 0; }
+.qd-hint-button { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; }
+.qd-hint-button:hover, .qd-hint-button:focus-visible { background: #f3efea; color: var(--charcoal); }
+.qd-hint-content { position: absolute; right: 0; top: calc(100% + 6px); width: min(260px, 70vw); box-sizing: border-box; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: white; color: var(--charcoal); box-shadow: 0 5px 20px #362d2522; z-index: 5; font-size: .78rem; line-height: 1.6; text-align: left; font-weight: 400; }
+.qd-approved .qd-hint-content { top: auto; bottom: calc(100% + 6px); }
+.qd-daily { min-width: 0; }
+.qd-daily-plot { position: relative; padding-top: 38px; }
+.qd-daily svg { display: block; width: 100%; }
+.qd-daily text { font: 13px sans-serif; fill: #77716b; }
+.qd-daily g[role=button] { cursor: pointer; outline: none; }
+.qd-daily g[role=button]:focus-visible .qd-day-target { stroke: #8a4b2b; stroke-width: 2; }
+.qd-day-bar { pointer-events: none; }
+.qd-daily-tooltip { position: absolute; top: 0; display: grid; gap: 4px; width: 190px; box-sizing: border-box; padding: 10px 12px; transform: translateX(-50%); background: #fff; border: 1px solid #ded7cf; border-radius: 9px; box-shadow: 0 3px 16px #362d251a; z-index: 3; pointer-events: none; }
+.qd-daily-tooltip span, .qd-daily-tooltip small { font-size: .69rem; color: var(--muted); }
+.qd-daily-tooltip strong { font-size: .87rem; }
+.qd-option-values { padding: 15px; background: #fff5ed; border-radius: 9px; }
+.qd-option-values dd { font-weight: 600; }
+.qd-source-lines details { margin-top: 15px; }
+.qd-source-lines summary { cursor: pointer; font-size: .8rem; }
+.qd-approved { display: flex; gap: 12px 20px; flex-wrap: wrap; margin-top: 20px; border-top: 1px solid var(--line); padding-top: 18px; }.qd-approved small { flex-basis: 100%; color: var(--muted); line-height: 1.6; }
+.qd-import-preview { padding: 18px; border: 1px solid var(--line); border-radius: 12px; margin-top: 16px; }.qd-import-preview p, .qd-import-preview li { line-height: 1.7; }.qd-import-preview .rw-button { margin: 5px 8px 0 0; }.qd-hash { overflow-wrap: anywhere; font-size: .78rem; color: var(--muted); }
+.qd-search { display: grid; gap: 8px; font-size: .88rem; }.qd-search input { box-sizing: border-box; width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.qd-source-lines article { margin-top: 20px; padding: 18px; border: 1px solid var(--line); border-radius: 12px; }.qd-source-lines dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }.qd-source-lines dl div { min-width: 0; }.qd-source-lines dt { font-size: .76rem; color: var(--muted); }.qd-source-lines dd { margin: 4px 0 0; font-size: .86rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sd-dashboard-tabs { display: flex; gap: 6px; margin-bottom: 22px; padding: 5px; width: fit-content; max-width: 100%; background: #eeeae4; border-radius: 12px; }.sd-dashboard-tabs button { padding: 11px 18px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }.sd-dashboard-tabs button[aria-selected=true] { color: var(--charcoal); background: var(--surface); box-shadow: 0 2px 6px #332c2512; }
+@media (max-width: 1100px) { .qd-option-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .qd-state-layout { grid-template-columns: minmax(0, 1fr); }.qd-donut { width: 170px; justify-self: center; }.qd-option-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }.qd-source-lines dl { grid-template-columns: minmax(0, 1fr); }.sd-dashboard-tabs button { padding: 10px 12px; font-size: .85rem; } }

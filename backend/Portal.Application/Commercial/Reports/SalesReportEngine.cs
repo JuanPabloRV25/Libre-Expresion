@@ -19,7 +19,9 @@ public static class SalesReportEngine
 
     public static SalesGroup[] Groups(SalesReportData data)
     {
-        return data.Details.Where(d => !d.Excluded).GroupBy(GroupKey).Select(bucket =>
+        var deletedDetails = data.TrashedRows?.SelectMany(t => t.Row.DetailIds).ToHashSet() ?? [];
+        var deletedKeys = data.TrashedRows?.Select(t => t.Row.Key).ToHashSet() ?? [];
+        return data.Details.Where(d => !d.Excluded && !deletedDetails.Contains(d.Id)).GroupBy(GroupKey).Select(bucket =>
         {
             var details = bucket.ToArray(); var first = details[0];
             var edit = data.Edits.SingleOrDefault(x => x.Key == bucket.Key);
@@ -45,7 +47,7 @@ public static class SalesReportEngine
                 edit?.Client ?? first.Client, first.Term, amount, factura, edit?.Line ?? first.Line,
                 edit?.Seller ?? first.Seller, details.Select(d => d.Detail).ToArray(), details.Select(d => d.Id).ToArray(),
                 issues.ToArray(), modified);
-        }).ToArray();
+        }).Concat(data.Remissions ?? []).Where(row => !deletedKeys.Contains(row.Key)).ToArray();
     }
 
     public static DocumentControl[] Controls(SalesReportData data, SalesGroup[] groups) =>
@@ -65,6 +67,7 @@ public static class SalesReportEngine
     public static SalesReportData ReplaceSource(SalesReportData oldData, SalesReportData incoming,
         out int retained, out int added, out int removed)
     {
+        incoming.Remissions = oldData.Remissions;
         var queues = oldData.Details.GroupBy(d => d.MatchKey).ToDictionary(g => g.Key, g => new Queue<SalesDetail>(g));
         retained = 0;
         foreach (var item in incoming.Details)

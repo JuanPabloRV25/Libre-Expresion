@@ -30,6 +30,14 @@ afterEach(() => {
 })
 
 describe('usersService real API contract', () => {
+  it('reads the minimal role catalog without requiring the role management endpoint', async () => {
+    const roles = [{ id: 'role', name: 'Rol personalizado', isActive: false, isSystem: false }]
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse(roles))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(usersService.roleOptions()).resolves.toEqual(roles)
+    expect(fetchMock).toHaveBeenCalledWith('/api/users/role-options', expect.objectContaining({ credentials: 'include' }))
+  })
+
   it('uses list, CRUD, roles, status and reset endpoints with antiforgery', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse([user]))

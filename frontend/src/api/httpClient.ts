@@ -27,12 +27,20 @@ async function parseResponse<T>(response: Response): Promise<T> {
   throw new ApiError(response.status, body?.code, body?.message)
 }
 
-export async function getJson<T>(path: string): Promise<T> {
+export async function getJson<T>(path: string, signal?: AbortSignal, cache?: RequestCache): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     credentials: 'include',
     headers: { Accept: 'application/json' },
+    signal,
+    ...(cache ? { cache } : {}),
   })
   return parseResponse<T>(response)
+}
+
+export async function getBlob(path: string, signal?: AbortSignal): Promise<Blob> {
+  const response = await fetch(`${API_BASE_URL}${path}`, { credentials: 'include', signal })
+  if (!response.ok) await parseResponse<never>(response)
+  return response.blob()
 }
 
 async function getAntiforgeryToken(): Promise<string> {

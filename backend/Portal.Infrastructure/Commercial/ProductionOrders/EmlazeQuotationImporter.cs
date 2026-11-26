@@ -4,12 +4,13 @@ using System.Text;
 using System.Text.RegularExpressions;
 using NPOI.SS.UserModel;
 using Portal.Application.Commercial.ProductionOrders;
-using UglyToad.PdfPig;
 
 namespace Portal.Infrastructure.Commercial.ProductionOrders;
 
 public sealed partial class EmlazeQuotationImporter : IQuotationImporter
 {
+    internal const string Version = "1.1.0";
+
     public async Task<QuotationPreviewResult> PreviewAsync(UploadedFileCommand file, CancellationToken cancellationToken = default)
     {
         await using var memory = new MemoryStream();
@@ -21,8 +22,12 @@ public sealed partial class EmlazeQuotationImporter : IQuotationImporter
         try
         {
             var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
-            var lines = extension == ".pdf" ? ReadPdf(bytes) : ReadWorkbook(bytes);
-            return Parse(file.FileName, extension[1..], lines);
+            if (extension == ".pdf")
+            {
+                var pdf = ReadPdf(bytes);
+                return Parse(file.FileName, "pdf", pdf.Lines, pdf.Items);
+            }
+            return Parse(file.FileName, extension[1..], ReadWorkbook(bytes));
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -30,7 +35,8 @@ public sealed partial class EmlazeQuotationImporter : IQuotationImporter
         }
     }
 
-    private static QuotationPreviewResult Parse(string fileName, string format, IReadOnlyList<string> sourceLines)
+    private static QuotationPreviewResult Parse(string fileName, string format, IReadOnlyList<string> sourceLines,
+        IReadOnlyList<PdfItem>? pdfItems = null)
     {
         var lines = sourceLines.Select(Clean).Where(line => line.Length > 0).ToArray();
         var text = string.Join(" ", lines);
@@ -45,6 +51,9 @@ public sealed partial class EmlazeQuotationImporter : IQuotationImporter
                 && !line.StartsWith("Referencia", StringComparison.OrdinalIgnoreCase)
                 && !line.StartsWith("Cotizaci", StringComparison.OrdinalIgnoreCase))
             : null;
+        // The right-hand date box can share the client's text baseline in PDF.
+        if (clientName is not null)
+            clientName = Clean(Regex.Replace(clientName, @"\s+Fecha\s*:.*$", string.Empty, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
         var nitIndex = Array.FindIndex(lines, line => line.StartsWith("NIT", StringComparison.OrdinalIgnoreCase));
         var address = nitIndex >= 0 ? lines.Skip(nitIndex + 1).FirstOrDefault(line => Regex.IsMatch(line, @"\d") && !line.StartsWith("Validez", StringComparison.OrdinalIgnoreCase)) : null;
         var addressIndex = address is null ? -1 : Array.IndexOf(lines, address);
@@ -52,14 +61,16 @@ public sealed partial class EmlazeQuotationImporter : IQuotationImporter
             ? lines.Skip(addressIndex + 1).FirstOrDefault(line => !line.StartsWith("Tiempo de entrega", StringComparison.OrdinalIgnoreCase))
             : null;
 
-        var items = ParseItems(lines);
+        var warnings = new List<string>();
+        var items = pdfItems is { Count: > 0 } ? ParsePdfItems(pdfItems, warnings) : ParseItems(lines);
 
         if (items.Count == 0)
-            return Failure("quotation_items_not_found", "No se encontraron productos y opciones de cantidad en la cotización.");
+            return Failure("quotation_items_not_found", warnings.FirstOrDefault()
+                ?? "No se encontraron productos y opciones de cantidad en la cotización.");
 
-        var warnings = new List<string>();
         if (string.IsNullOrWhiteSpace(quotationNumber)) warnings.Add("No se identificó el número de cotización.");
         if (string.IsNullOrWhiteSpace(clientName)) warnings.Add("No se identificó automáticamente el cliente.");
+        if (pdfItems is { Count: > 0 }) WarnAboutReferenceCount(lines, items.Count, warnings);
         var fingerprintSource = $"{format}|quotation|items|description|quantity|unit|net";
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fingerprintSource))).ToLowerInvariant();
         return new QuotationPreviewResult(true, new QuotationPreviewDto(
@@ -78,7 +89,8 @@ public sealed partial class EmlazeQuotationImporter : IQuotationImporter
             var start = starts[blockIndex];
             var end = blockIndex + 1 < starts.Length ? starts[blockIndex + 1] : lines.Count;
             var block = lines.Skip(start).Take(end - start)
-                .TakeWhile(line => !line.StartsWith("Condiciones comerciales", StringComparison.OrdinalIgnoreCase))
+                .TakeWhile(line => !line.StartsWith("Condiciones comerciales", StringComparison.OrdinalIgnoreCase)
+                    && !line.StartsWith("Observaciones Generales", StringComparison.OrdinalIgnoreCase))
                 .ToArray();
             var options = block.SelectMany(line => PriceOptionRegex().Matches(line))
                 .Select(option => new QuotationPriceOptionDto(
@@ -91,38 +103,24 @@ public sealed partial class EmlazeQuotationImporter : IQuotationImporter
             if (options.Length == 0) continue;
 
             var descriptionParts = block.Select(line => PriceOptionRegex().Replace(line, string.Empty))
-                .Select(line => Regex.Replace(line, @"^\d+\s+(?=C\s*-)", string.Empty, RegexOptions.IgnoreCase))
+                .Select(line => Regex.Replace(line, @"^\d+\s+(?=(?:C\s*-\s*PLEGADIZA|REVISTAS?\s*:))", string.Empty, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
                 .Select(Clean)
                 .Where(line => line.Length > 2 && !Regex.IsMatch(line, @"^\d+$"))
                 .ToArray();
             var description = Clean(string.Join(" ", descriptionParts));
-            items.Add(new QuotationItemDto(
-                items.Count,
-                description,
-                ProductName(description),
-                Capture(description, @"ABIERTA\s*:\s*([^\-]+?)(?=\s*\-\s*MATERIAL|$)"),
-                Capture(description, @"MATERIAL\s*:\s*([^\-]+?)(?=\s*CAL|$)"),
-                Capture(description, @"CAL\s*([0-9A-Z.]+)"),
-                Capture(description, @"IMPRESI[OÓ]N\s*:\s*([0-9]+\s*X\s*[0-9]+)"),
-                Capture(description, @"IMPRESI[OÓ]N\s*:[^()]*\(([^)]+)\)"),
-                options));
+            items.Add(CreateItem(items.Count, description, options));
         }
         return items;
     }
 
-    private static IReadOnlyList<string> ReadPdf(byte[] bytes)
-    {
-        using var document = PdfDocument.Open(bytes);
-        var lines = new List<string>();
-        foreach (var page in document.GetPages())
-        {
-            var groups = page.GetWords()
-                .GroupBy(word => Math.Round(word.BoundingBox.Bottom / 2d) * 2d)
-                .OrderByDescending(group => group.Key);
-            lines.AddRange(groups.Select(group => string.Join(" ", group.OrderBy(word => word.BoundingBox.Left).Select(word => word.Text))));
-        }
-        return lines;
-    }
+    private static QuotationItemDto CreateItem(int index, string description, IReadOnlyList<QuotationPriceOptionDto> options) =>
+        new(index, description, ProductName(description),
+            Capture(description, @"ABIERTA\s*:\s*([^\-]+?)(?=\s*\-\s*MATERIAL|$)"),
+            Capture(description, @"MATERIAL\s*:\s*([^\-]+?)(?=\s*CAL|$)"),
+            Capture(description, @"CAL\s*([0-9A-Z.]+)"),
+            Capture(description, @"IMPRESI[OÓ]N\s*:\s*([0-9]+\s*X\s*[0-9]+)"),
+            Capture(description, @"IMPRESI[OÓ]N\s*:[^()]*\(([^)]+)\)"),
+            options);
 
     private static IReadOnlyList<string> ReadWorkbook(byte[] bytes)
     {
@@ -180,7 +178,7 @@ public sealed partial class EmlazeQuotationImporter : IQuotationImporter
 
     private static QuotationPreviewResult Failure(string code, string message) => new(false, ErrorCode: code, ErrorMessage: message);
 
-    [GeneratedRegex(@"^(?:\d+\s+)?C\s*-\s*PLEGADIZA", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:\d+\s+)?(?:C\s*-\s*PLEGADIZA|REVISTAS?\s*:)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ItemStartRegex();
 
     [GeneratedRegex(@"(?<quantity>\d{1,3}(?:\.\d{3})*)\s+\$\s*(?<unit>[\d.]+)\s+\$\s*(?<net>[\d.]+)(?:\s+\$\s*[\d.]+){0,2}", RegexOptions.CultureInvariant)]

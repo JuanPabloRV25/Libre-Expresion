@@ -1,11 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { CheckCircle2, ChevronDown, Download, Eye, Factory, FilePenLine, Plus, Send, Trash2, Upload, XCircle } from '@lucide/vue'
 import AppLayout from '../../../layouts/AppLayout.vue'
 import ConfirmDialog from '../../../components/ConfirmDialog.vue'
+import NumericInput from '../../../components/NumericInput.vue'
+import { formatNumber as localizedNumber, reportNumericValidity } from '../../../utils/numberFormat'
 import { ApiError } from '../../../api/httpClient'
+import { requestKey } from '../../../utils/requestKey'
 import ReviewAssignmentDialog from './ReviewAssignmentDialog.vue'
+import ExternalProductionDialog from './ExternalProductionDialog.vue'
+import ProductionOrderVersionsPanel from './ProductionOrderVersionsPanel.vue'
+import type { ExternalDeliveryPreview } from './types'
 import { initialReviewerSelection } from './reviewAssignment'
 import ProductionOrderStatusBadge from './ProductionOrderStatusBadge.vue'
 import { documentStatusLabel, isProductionOrderVersionConflict } from './documentPackage'
@@ -34,7 +40,12 @@ const cancellationReason = ref('')
 const returnOpen = ref(false)
 const returnReason = ref('')
 const reviewCustomerOrderNumber = ref('')
+const externalPreview = ref<ExternalDeliveryPreview | null>(null)
+const externalLoading = ref(false), externalLoadError = ref(''), externalSubmitError = ref('')
+let externalRequestKey = '', externalSequence = 0
+let deliveryTimer: ReturnType<typeof setInterval> | undefined
 const editingProduction = ref(false)
+const productionFormElement = ref<HTMLFormElement | null>(null)
 const productionForm = reactive<ProductionOrderInput>({
   version: 0, planningDate: null, planningManager: null, materialCutDate: null, cuttingManager: null,
   printStartShift1: null, printingManagerShift1: null, printStartShift2: null, printingManagerShift2: null,
@@ -141,22 +152,55 @@ function formatDate(value: string | null, includeTime = false) {
   if (!value) return '—'
   return new Intl.DateTimeFormat('es-CO', includeTime ? { dateStyle: 'medium', timeStyle: 'short' } : { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(includeTime ? value : `${value}T00:00:00Z`))
 }
-function formatNumber(value: number | null) { return value == null ? '—' : new Intl.NumberFormat('es-CO', { maximumFractionDigits: 2 }).format(value) }
-function formatMoney(value: number | null) { return value == null ? '—' : new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(value) }
+function formatNumber(value: number | null) { return value == null ? '—' : localizedNumber(value) }
+function formatMoney(value: number | null) { return value == null ? '—' : localizedNumber(value, { maximumFractionDigits: 2 }) }
 function text(value: string | null) { return value || '—' }
 
-async function runAction(action: 'approveReview' | 'receive' | 'complete') {
+async function runAction(action: 'receive' | 'complete') {
   if (!order.value) return
   saving.value = true; errorMessage.value = ''
   try {
-    order.value = action === 'approveReview' ? await productionOrdersService.approveReview(order.value.id, order.value.version, reviewCustomerOrderNumber.value.trim())
-      : action === 'receive' ? await productionOrdersService.receive(order.value.id, order.value.version)
+    order.value = action === 'receive' ? await productionOrdersService.receive(order.value.id, order.value.version)
         : await productionOrdersService.complete(order.value.id, order.value.version)
     fillProduction()
     if (action === 'receive') activeTab.value = 'production'
   } catch (error) { errorMessage.value = describe(error) }
   finally { saving.value = false; confirmation.value = null }
 }
+
+async function fetchExternalPreview() {
+  const requestedId = id.value, sequence = ++externalSequence
+  externalLoading.value = true; externalLoadError.value = ''
+  try {
+    const preview = await productionOrdersService.externalPreview(requestedId)
+    if (requestedId !== id.value || sequence !== externalSequence || confirmation.value !== 'approveReview') return
+    externalPreview.value = preview
+    if (preview.customerOrderNumber) reviewCustomerOrderNumber.value = preview.customerOrderNumber
+  } catch (error) { if (sequence === externalSequence) externalLoadError.value = describe(error) }
+  finally { if (sequence === externalSequence) externalLoading.value = false }
+}
+function openExternalDialog() {
+  externalPreview.value = null; externalSubmitError.value = ''; externalRequestKey = requestKey()
+  confirmation.value = 'approveReview'; void fetchExternalPreview()
+}
+function closeExternalDialog() { if (!saving.value) { ++externalSequence; confirmation.value = null } }
+async function sendExternal(emails: string[], acknowledge: boolean) {
+  if (!order.value || saving.value || !externalPreview.value) return
+  saving.value = true; externalSubmitError.value = ''
+  try {
+    const preview = externalPreview.value
+    order.value = preview.delivery
+      ? await productionOrdersService.retryExternal(order.value.id, preview.version, emails, externalRequestKey, acknowledge)
+      : await productionOrdersService.approveReview(order.value.id, preview.version, reviewCustomerOrderNumber.value.trim(), emails, externalRequestKey)
+    confirmation.value = null; fillProduction(); successMessage.value = 'Envío registrado. Puedes consultar aquí su resultado.'
+  } catch (error) { externalSubmitError.value = describe(error) }
+  finally { saving.value = false }
+}
+watch(() => order.value?.externalDelivery?.status, status => {
+  clearInterval(deliveryTimer)
+  if (status === 'Pending' || status === 'Sending') deliveryTimer = setInterval(() => { if (!confirmation.value && !saving.value) void load() }, 5000)
+})
+onUnmounted(() => { clearInterval(deliveryTimer); ++externalSequence; ++loadSequence })
 
 async function fetchReviewers() {
   const requestedId = id.value
@@ -280,10 +324,10 @@ async function returnForCorrection() {
 }
 
 function documentLabel(type: string) { return type === 'quotation' ? 'Cotización' : type === 'purchaseOrder' ? 'Orden de compra' : 'Diseño / arte' }
-function fileSize(value: number) { return value < 1024 * 1024 ? `${Math.ceil(value / 1024)} KB` : `${(value / 1024 / 1024).toFixed(1)} MB` }
+function fileSize(value: number) { return value < 1024 * 1024 ? `${localizedNumber(Math.ceil(value / 1024))} KB` : `${localizedNumber(value / 1024 / 1024, { maximumFractionDigits: 1 })} MB` }
 
 async function saveProduction() {
-  if (!order.value) return
+  if (!order.value || !reportNumericValidity(productionFormElement.value)) return
   saving.value = true; errorMessage.value = ''
   try {
     const payload = { ...productionForm, printStartShift1: toIso(productionForm.printStartShift1), printStartShift2: toIso(productionForm.printStartShift2), finishingStart: toIso(productionForm.finishingStart), dieCutStart: toIso(productionForm.dieCutStart), gluingStart: toIso(productionForm.gluingStart), qualityReviewDate: toIso(productionForm.qualityReviewDate) }
@@ -331,12 +375,13 @@ watch(id, () => {
     <div v-if="loading" class="panel commercial-empty">Cargando orden…</div>
     <template v-else-if="order">
       <section class="order-detail-hero">
-        <div><p class="eyebrow">ORDEN DE PRODUCCIÓN</p><div class="order-title-line"><h1>{{ order.code }}</h1></div><p>{{ order.commercial.clientName || 'Cliente pendiente' }} · {{ order.commercial.productName || 'Producto pendiente' }}</p></div>
+        <div><p class="eyebrow">ORDEN DE PRODUCCIÓN · V{{ order.revisionNumber ?? 1 }}</p><div class="order-title-line"><h1>{{ order.code }}</h1></div><p>{{ order.commercial.clientName || 'Cliente pendiente' }} · {{ order.commercial.productName || 'Producto pendiente' }}</p></div>
         <div class="order-actions">
           <RouterLink v-if="can('editCommercial')" class="button secondary" :to="`/commercial/production-orders/${order.id}/edit`"><FilePenLine :size="17" /> Editar</RouterLink>
           <RouterLink v-if="can('duplicate')" class="button secondary" :to="`/commercial/production-orders/new?relatedTo=${order.id}`"><Plus :size="17" /> Agregar otra OP</RouterLink>
           <button v-if="can('submitForReview')" class="button primary" type="button" :disabled="saving" @click="openReviewDialog"><Send :size="17" /> Enviar a revisión</button>
-          <button v-if="can('approveReview')" class="button primary" type="button" :disabled="!reviewCustomerOrderNumber.trim()" @click="confirmation = 'approveReview'"><CheckCircle2 :size="17" /> Aprobar y enviar a Producción</button>
+          <a class="button secondary" :href="productionOrdersService.pdfUrl(order.id)"><Download :size="17" /> Descargar PDF</a>
+          <button v-if="can('approveReview')" class="button primary" type="button" :disabled="saving" @click="openExternalDialog"><CheckCircle2 :size="17" /> Aprobar y enviar a Producción</button>
           <button v-if="can('returnForCorrection')" class="button secondary" type="button" @click="returnOpen = true">Devolver a Comercial</button>
           <button v-if="can('receive')" class="button primary" type="button" @click="confirmation = 'receive'"><Factory :size="17" /> Recibir orden</button>
           <button v-if="can('complete')" class="button primary" type="button" @click="confirmation = 'complete'"><CheckCircle2 :size="17" /> Finalizar</button>
@@ -347,10 +392,11 @@ watch(id, () => {
       <p v-if="errorMessage" class="form-error">{{ errorMessage }}</p>
       <p v-if="successMessage" class="notice success commercial-save-notice">{{ successMessage }}</p>
       <section v-if="order.status === 'correctionRequired' && order.lastReturnReason" class="correction-banner"><strong>Corrección requerida</strong><p>{{ order.lastReturnReason }}</p></section>
-      <section v-if="can('approveReview')" class="panel review-order-number-card">
-        <div><p class="eyebrow">ASIGNACIÓN DE LA AUXILIAR COMERCIAL</p><h2>Número de pedido</h2><p>Asigna el número antes de aprobar. Se guardará junto con la OP al enviarla a Producción.</p></div>
-        <label><span class="field-label">Número de pedido <em>*</em></span><input v-model="reviewCustomerOrderNumber" maxlength="100" placeholder="Ej. PED-2048" /></label>
+      <section v-if="order.externalDelivery" class="panel review-order-number-card" aria-live="polite">
+        <div><p class="eyebrow">PROVEEDOR EXTERNO</p><h2>{{ order.externalDelivery.status === 'Sent' ? 'Correo aceptado por el servicio' : order.externalDelivery.status === 'Failed' ? 'El envío no se completó' : order.externalDelivery.status === 'Uncertain' ? 'Confirmación de envío pendiente' : 'Preparando envío al proveedor' }}</h2><p class="external-destinations">Destinatarios: <strong>{{ order.externalDelivery.recipient }}</strong></p><p v-if="order.externalDelivery.sentAt">{{ formatDate(order.externalDelivery.sentAt, true) }} · La aceptación del servidor no confirma lectura ni recepción en bandeja.</p><p v-else>{{ order.externalDelivery.lastError || 'La OP y sus documentos están registrados para envío. El resultado se actualizará automáticamente.' }}</p></div>
+        <button v-if="order.externalDelivery.canRetry" class="button secondary" type="button" @click="openExternalDialog">Revisar y reintentar envío</button>
       </section>
+      <ProductionOrderVersionsPanel v-if="(order.revisionNumber ?? 1) > 1 || order.externalDelivery" :order-id="order.id" :current-revision="order.revisionNumber ?? 1" :delivery-status="order.externalDelivery?.status" />
       <section v-if="order.sourceOrderId" class="duplication-banner"><strong>Orden creada por duplicación</strong><p>Pedido, fecha de entrega, orden de compra, cotización y documentos no se copian para evitar reutilizar información de otra venta. Completa y adjunta los archivos propios de esta nueva OP.</p></section>
       <section v-if="operationOrders.length > 1" class="related-orders-panel">
         <div class="related-orders-heading">
@@ -431,10 +477,10 @@ watch(id, () => {
 
       <div v-else-if="activeTab === 'production'" class="production-tab">
         <section class="production-access-banner"><Factory :size="23" /><div><strong>Sección exclusiva de Producción</strong><p>La información comercial está protegida. Aquí se registran planeación, ejecución y calidad.</p></div><button v-if="can('editProduction') && !editingProduction" class="button secondary" type="button" @click="editingProduction = true">Editar producción</button></section>
-        <form v-if="editingProduction" class="production-form" @submit.prevent="saveProduction">
-          <section class="panel commercial-form-section"><p class="eyebrow">PLANEACIÓN Y CORTE</p><h2>Preparación</h2><div class="form-grid commercial-form-grid"><label>Fecha de planeación<input v-model="productionForm.planningDate" type="date" /></label><label>Encargado de planeación<input v-model="productionForm.planningManager" maxlength="180" /></label><label>Fecha de corte<input v-model="productionForm.materialCutDate" type="date" /></label><label>Encargado de corte<input v-model="productionForm.cuttingManager" maxlength="180" /></label></div><div class="production-line-list"><div v-for="(item, index) in productionForm.materials" :key="item.id" class="production-line"><strong>{{ order.materials[index]?.material || `Material ${index + 1}` }}</strong><label>Tamaño pliego<input v-model="item.sheetSize" /></label><label>Cant. pliegos<input v-model.number="item.sheetQuantity" min="0" type="number" /></label><label>Tamaño a cortar<input v-model="item.cutSize" /></label><label>Total cortada<input v-model.number="item.totalCutQuantity" min="0" type="number" /></label><label>Conformes<input v-model.number="item.conformingQuantity" min="0" type="number" /></label><label>No conformes<input v-model.number="item.nonConformingQuantity" min="0" type="number" /></label></div></div></section>
-          <section class="panel commercial-form-section"><p class="eyebrow">IMPRESIÓN Y ACABADOS</p><h2>Ejecución</h2><div class="form-grid commercial-form-grid"><label>Inicio impresión · turno 1<input v-model="productionForm.printStartShift1" type="datetime-local" /></label><label>Encargado turno 1<input v-model="productionForm.printingManagerShift1" maxlength="180" /></label><label>Inicio impresión · turno 2<input v-model="productionForm.printStartShift2" type="datetime-local" /></label><label>Encargado turno 2<input v-model="productionForm.printingManagerShift2" maxlength="180" /></label><label>Inicio acabados<input v-model="productionForm.finishingStart" type="datetime-local" /></label><label>Encargado de acabados<input v-model="productionForm.finishingManager" maxlength="180" /></label></div><div class="production-line-list"><div v-for="(item, index) in productionForm.printLines" :key="item.id" class="production-line"><strong>{{ order.printLines[index]?.product || `Línea ${index + 1}` }}</strong><label>Máquina<input v-model="item.machine" /></label><label>Montaje<input v-model="item.mounting" /></label><label>Tiros<input v-model.number="item.shotsToProcess" min="0" type="number" /></label><label>Conformes<input v-model.number="item.conformingQuantity" min="0" type="number" /></label><label>No conformes<input v-model.number="item.nonConformingQuantity" min="0" type="number" /></label></div></div></section>
-          <section class="panel commercial-form-section"><p class="eyebrow">TROQUELADO Y PEGADO</p><h2>Procesos finales</h2><div class="form-grid commercial-form-grid"><label>Inicio troquelado<input v-model="productionForm.dieCutStart" type="datetime-local" /></label><label>Encargado de troquelado<input v-model="productionForm.dieCutManager" /></label><label>Máquina<input v-model="productionForm.dieMachine" /></label><label>Número de troquel<input v-model="productionForm.dieNumber" /></label><label>Total procesado<input v-model.number="productionForm.dieTotalProcessed" min="0" type="number" /></label><label>Conformes<input v-model.number="productionForm.dieConforming" min="0" type="number" /></label><label>No conformes<input v-model.number="productionForm.dieNonConforming" min="0" type="number" /></label><label>Inicio pegado<input v-model="productionForm.gluingStart" type="datetime-local" /></label><label>Encargado de pegado<input v-model="productionForm.gluingManager" /></label><label>Tipo de pegado<input v-model="productionForm.glueType" /></label><label>Total pegado<input v-model.number="productionForm.glueTotalProcessed" min="0" type="number" /></label><label>Conformes<input v-model.number="productionForm.glueConforming" min="0" type="number" /></label><label>No conformes<input v-model.number="productionForm.glueNonConforming" min="0" type="number" /></label></div></section>
+        <form v-if="editingProduction" ref="productionFormElement" class="production-form" @submit.prevent="saveProduction">
+          <section class="panel commercial-form-section"><p class="eyebrow">PLANEACIÓN Y CORTE</p><h2>Preparación</h2><div class="form-grid commercial-form-grid"><label>Fecha de planeación<input v-model="productionForm.planningDate" type="date" /></label><label>Encargado de planeación<input v-model="productionForm.planningManager" maxlength="180" /></label><label>Fecha de corte<input v-model="productionForm.materialCutDate" type="date" /></label><label>Encargado de corte<input v-model="productionForm.cuttingManager" maxlength="180" /></label></div><div class="production-line-list"><div v-for="(item, index) in productionForm.materials" :key="item.id" class="production-line"><strong>{{ order.materials[index]?.material || `Material ${index + 1}` }}</strong><label>Tamaño pliego<input v-model="item.sheetSize" /></label><label>Cant. pliegos<NumericInput v-model="item.sheetQuantity" min="0" step="1" /></label><label>Tamaño a cortar<input v-model="item.cutSize" /></label><label>Total cortada<NumericInput v-model="item.totalCutQuantity" min="0" step="1" /></label><label>Conformes<NumericInput v-model="item.conformingQuantity" min="0" step="1" /></label><label>No conformes<NumericInput v-model="item.nonConformingQuantity" min="0" step="1" /></label></div></div></section>
+          <section class="panel commercial-form-section"><p class="eyebrow">IMPRESIÓN Y ACABADOS</p><h2>Ejecución</h2><div class="form-grid commercial-form-grid"><label>Inicio impresión · turno 1<input v-model="productionForm.printStartShift1" type="datetime-local" /></label><label>Encargado turno 1<input v-model="productionForm.printingManagerShift1" maxlength="180" /></label><label>Inicio impresión · turno 2<input v-model="productionForm.printStartShift2" type="datetime-local" /></label><label>Encargado turno 2<input v-model="productionForm.printingManagerShift2" maxlength="180" /></label><label>Inicio acabados<input v-model="productionForm.finishingStart" type="datetime-local" /></label><label>Encargado de acabados<input v-model="productionForm.finishingManager" maxlength="180" /></label></div><div class="production-line-list"><div v-for="(item, index) in productionForm.printLines" :key="item.id" class="production-line"><strong>{{ order.printLines[index]?.product || `Línea ${index + 1}` }}</strong><label>Máquina<input v-model="item.machine" /></label><label>Montaje<input v-model="item.mounting" /></label><label>Tiros<NumericInput v-model="item.shotsToProcess" min="0" step="1" /></label><label>Conformes<NumericInput v-model="item.conformingQuantity" min="0" step="1" /></label><label>No conformes<NumericInput v-model="item.nonConformingQuantity" min="0" step="1" /></label></div></div></section>
+          <section class="panel commercial-form-section"><p class="eyebrow">TROQUELADO Y PEGADO</p><h2>Procesos finales</h2><div class="form-grid commercial-form-grid"><label>Inicio troquelado<input v-model="productionForm.dieCutStart" type="datetime-local" /></label><label>Encargado de troquelado<input v-model="productionForm.dieCutManager" /></label><label>Máquina<input v-model="productionForm.dieMachine" /></label><label>Número de troquel<input v-model="productionForm.dieNumber" /></label><label>Total procesado<NumericInput v-model="productionForm.dieTotalProcessed" min="0" step="1" /></label><label>Conformes<NumericInput v-model="productionForm.dieConforming" min="0" step="1" /></label><label>No conformes<NumericInput v-model="productionForm.dieNonConforming" min="0" step="1" /></label><label>Inicio pegado<input v-model="productionForm.gluingStart" type="datetime-local" /></label><label>Encargado de pegado<input v-model="productionForm.gluingManager" /></label><label>Tipo de pegado<input v-model="productionForm.glueType" /></label><label>Total pegado<NumericInput v-model="productionForm.glueTotalProcessed" min="0" step="1" /></label><label>Conformes<NumericInput v-model="productionForm.glueConforming" min="0" step="1" /></label><label>No conformes<NumericInput v-model="productionForm.glueNonConforming" min="0" step="1" /></label></div></section>
           <section class="panel commercial-form-section quality-section"><p class="eyebrow">CONTROL DE CALIDAD</p><h2>Revisión final</h2><div class="form-grid commercial-form-grid"><label>Fecha y hora de revisión<input v-model="productionForm.qualityReviewDate" type="datetime-local" /></label><label>Encargado de revisión<input v-model="productionForm.qualityReviewer" maxlength="180" /></label><label>Resultado<select v-model="productionForm.qualityApproved"><option :value="null">Pendiente</option><option :value="true">Aprobado</option><option :value="false">No aprobado</option></select></label><label>Observaciones<textarea v-model="productionForm.qualityNotes" rows="3" maxlength="2000" /></label></div></section>
           <div class="commercial-form-actions"><button class="button secondary" type="button" @click="editingProduction = false; fillProduction()">Cancelar</button><button class="button primary" type="submit" :disabled="saving">{{ saving ? 'Guardando…' : 'Guardar producción' }}</button></div>
         </form>
@@ -445,7 +491,7 @@ watch(id, () => {
     <p v-else class="form-error">{{ errorMessage }}</p>
 
     <ReviewAssignmentDialog :open="confirmation === 'submitReview'" :reviewers="reviewers" :selected-id="reviewerUserId" :previous-reviewer="order?.reviewOwner ?? null" :loading="reviewersLoading" :load-error="reviewersLoadError" :submit-error="reviewSubmitError" :busy="saving" @select="reviewerUserId = $event" @retry="fetchReviewers" @close="closeReviewDialog" @confirm="submitReview" />
-    <ConfirmDialog :open="confirmation === 'approveReview'" title="Aprobar paquete comercial" :description="`Se asignará el pedido ${reviewCustomerOrderNumber.trim()} y la orden quedará lista para que Producción la reciba.`" confirm-label="Aprobar y enviar" @close="confirmation = null" @confirm="runAction('approveReview')" />
+    <ExternalProductionDialog :open="confirmation === 'approveReview'" :preview="externalPreview" :loading="externalLoading" :load-error="externalLoadError" :submit-error="externalSubmitError" :busy="saving" :revision-number="order?.revisionNumber ?? 1" :order-number="reviewCustomerOrderNumber" :pdf-url="productionOrdersService.pdfUrl(id)" :excel-url="productionOrdersService.excelUrl(id)" @number="reviewCustomerOrderNumber = $event" @reload="fetchExternalPreview" @close="closeExternalDialog" @confirm="sendExternal" />
     <ConfirmDialog :open="confirmation === 'receive'" title="Recibir orden" description="La orden cambiará a En producción y quedará asociada a tu usuario." confirm-label="Recibir orden" @close="confirmation = null" @confirm="runAction('receive')" />
     <ConfirmDialog :open="confirmation === 'complete'" title="Finalizar orden" description="La revisión de calidad debe estar completa y aprobada." confirm-label="Finalizar orden" @close="confirmation = null" @confirm="runAction('complete')" />
     <ConfirmDialog :open="discardOpen" title="Descartar borrador" description="Esta OP todavía no fue enviada. Al volver se eliminará el borrador y sus documentos; esta acción no se puede deshacer." confirm-label="Descartar y volver" tone="danger" @close="discardOpen = false" @confirm="discardDraft" />

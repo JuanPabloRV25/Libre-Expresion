@@ -25,8 +25,16 @@ import ProductionOrderFormView from '../features/commercial/production-orders/Pr
 import ProductionOrderDetailView from '../features/commercial/production-orders/ProductionOrderDetailView.vue'
 import { SHOW_COMMERCIAL_SUMMARY } from '../features/commercial/featureFlags'
 import ReportsView from '../features/commercial/reports/ReportsView.vue'
+import MonthlyReportsView from '../features/commercial/reports/MonthlyReportsView.vue'
 import ReportRouteView from '../features/commercial/reports/ReportRouteView.vue'
 import OpRegisterView from '../features/commercial/reports/OpRegisterView.vue'
+import RmfcGenerationView from '../features/commercial/rmfc/RmfcGenerationView.vue'
+import RmfcWorkspaceView from '../features/commercial/rmfc/RmfcWorkspaceView.vue'
+import TraficoView from '../features/commercial/trafico/TraficoView.vue'
+import SalesControlView from '../features/commercial/sales-control/SalesControlView.vue'
+import SalesDashboardView from '../features/commercial/sales-dashboard/SalesDashboardView.vue'
+import CarteraView from '../features/financial/cartera/CarteraView.vue'
+import CarteraMetricsView from '../features/financial/cartera/CarteraMetricsView.vue'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -60,6 +68,9 @@ export const router = createRouter({
     { path: '/roles/:id/permissions', component: RolePermissionsView, meta: { requiresAuth: true, permission: 'roles.assign_permissions', title: 'Matriz de permisos' } },
     { path: '/permissions', component: PermissionsView, meta: { requiresAuth: true, permission: 'permissions.view', title: 'Permisos' } },
     { path: '/audit', component: AuditView, meta: { requiresAuth: true, permission: 'audit.view', title: 'Auditoría' } },
+    { path: '/financial/cartera', name: 'cartera', component: CarteraView, meta: { requiresAuth: true, permission: 'financial.cartera.view', title: 'Cartera' } },
+    { path: '/financial/cartera/indicadores', name: 'cartera-metrics', component: CarteraMetricsView, meta: { requiresAuth: true, permission: 'financial.cartera.view', title: 'Indicadores de cartera' } },
+    { path: '/financial/cartera/:cutId', name: 'cartera-cut', component: CarteraView, props: true, meta: { requiresAuth: true, permission: 'financial.cartera.view', title: 'Informe de cartera' } },
 
     // Phase 2 · Commercial. Kept in its own feature and route namespace.
     {
@@ -70,10 +81,18 @@ export const router = createRouter({
       meta: { requiresAuth: true, permission: 'commercial.production_orders.view', title: 'Comercial' },
     },
     { path: '/commercial/production-orders', component: ProductionOrdersView, meta: { requiresAuth: true, permission: 'commercial.production_orders.view', title: 'Órdenes de producción' } },
-    { path: '/commercial/reports', redirect: '/commercial/reports/monthly', meta: { requiresAuth: true, permission: 'commercial.reports.view', title: 'Reportes' } },
-    { path: '/commercial/reports/monthly', component: ReportsView, meta: { requiresAuth: true, permission: 'commercial.reports.view', title: 'Informe Mensual' } },
+    { path: '/commercial/reports', redirect: '/commercial/reports/sales', meta: { requiresAuth: true, permission: 'commercial.reports.view', title: 'Reportes' } },
+    { path: '/commercial/reports/sales', component: ReportsView, meta: { requiresAuth: true, permission: 'commercial.reports.view', title: 'Reporte de ventas' } },
+    { path: '/commercial/reports/monthly', component: MonthlyReportsView, meta: { requiresAuth: true, permission: 'commercial.reports.view', title: 'Informe mensual' } },
     { path: '/commercial/reports/ops', component: OpRegisterView, meta: { requiresAuth: true, permission: 'commercial.reports.view', title: 'Informe OPs' } },
-    { path: '/commercial/reports/ventas/:id', component: ReportRouteView, meta: { requiresAuth: true, permission: 'commercial.reports.view', title: 'Informe Mensual' } },
+    { path: '/commercial/reports/generation', component: RmfcGenerationView, meta: { requiresAuth: true, permission: 'commercial.reports.view', title: 'Remisión y facturas' } },
+    { path: '/commercial/reports/trafico', component: TraficoView, meta: { requiresAuth: true, permission: 'commercial.reports.view', title: 'Tráfico' } },
+    { path: '/commercial/reports/control-ventas', component: SalesControlView, meta: { requiresAuth: true, permission: 'commercial.reports.view', title: 'Cuadro control de ventas' } },
+    { path: '/commercial/reports/dashboard', component: SalesDashboardView, meta: { requiresAuth: true, permission: 'commercial.reports.view', title: 'Dashboard comercial' } },
+    { path: '/commercial/reports/generation/trafico', redirect: '/commercial/reports/trafico', meta: { requiresAuth: true, permission: 'commercial.reports.view', title: 'Tráfico' } },
+    { path: '/commercial/reports/generation/:id', component: RmfcWorkspaceView, meta: { requiresAuth: true, permission: 'commercial.reports.view', title: 'Informe RMFC' } },
+    { path: '/commercial/reports/ventas/:id', component: ReportRouteView, props: { mode: 'sales' }, meta: { requiresAuth: true, permission: 'commercial.reports.view', title: 'Reporte de ventas' } },
+    { path: '/commercial/reports/monthly/:id', component: ReportRouteView, props: { mode: 'monthly' }, meta: { requiresAuth: true, permission: 'commercial.reports.view', title: 'Informe mensual' } },
     { path: '/commercial/production-orders/new', component: ProductionOrderFormView, meta: { requiresAuth: true, permission: 'commercial.production_orders.create', title: 'Nueva orden de producción' } },
     { path: '/commercial/production-orders/:id/edit', component: ProductionOrderFormView, meta: { requiresAuth: true, permission: 'commercial.production_orders.edit_commercial', title: 'Editar orden de producción' } },
     { path: '/commercial/production-orders/:id', component: ProductionOrderDetailView, meta: { requiresAuth: true, permission: 'commercial.production_orders.view', title: 'Orden de producción' } },

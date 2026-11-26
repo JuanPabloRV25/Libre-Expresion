@@ -6,6 +6,8 @@ namespace Portal.Application.Commercial.Reports;
 
 public sealed class PreparedReportData
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool EmptyByDeletion { get; set; }
     public int RuleVersion { get; set; } = 2;
     public string Status { get; set; } = "generated";
     public string HistoryFingerprint { get; set; } = "";
@@ -220,6 +222,8 @@ public static class ReportPreparationEngine
             var previous = result.Rows[index];
             if (edit.Restore)
             {
+                if (previous.SaleCorrection)
+                    throw new ReportValidationException("Esta venta tiene una corrección explícita de OP e importe. Utiliza Corregir OP e importe para revisarla sin volver a reunir las ventas separadas.");
                 var automatic = result.AutomaticRows.Single(r => r.Key == edit.Key);
                 var hadManualDecision = result.RowEdits.Any(e => e.Key == edit.Key);
                 result.Rows[index] = CloneRow(automatic);
@@ -307,6 +311,7 @@ public static class ReportPreparationEngine
             if (!row.Amount.HasValue) missing.Add("VALOR_BRUT final está sin determinar.");
             row = row with { Issues = row.Issues.Concat(missing).Distinct().ToArray() };
             ValidateRow(row);
+            if (row.IsRemission) ReportRemissionPolicy.Validate(row);
             result.Rows[index] = row;
             if (changedFields.Count > 0)
             {

@@ -14,6 +14,10 @@ public static class UserEndpoints
         group.MapGet("/", ListAsync)
             .RequireAuthorization(PermissionCodes.UsersView);
 
+        group.MapGet("/role-options", async (IUserService userService, CancellationToken cancellationToken) =>
+            Results.Ok(await userService.ListRoleOptionsAsync(cancellationToken)))
+            .RequireAuthorization(PermissionCodes.UsersView);
+
         group.MapGet("/{id:guid}", GetAsync)
             .RequireAuthorization(PermissionCodes.UsersView);
 

@@ -11,6 +11,8 @@ const labels: Record<ProductionOrderStatus, string> = {
   inProduction: 'En producción',
   completed: 'Finalizada',
   cancelled: 'Anulada',
+  externalDeliveryPending: 'Envío externo pendiente',
+  externalProduction: 'Enviada a proveedor externo',
 }
 const label = computed(() => labels[props.status])
 </script>

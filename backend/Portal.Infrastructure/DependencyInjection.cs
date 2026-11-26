@@ -97,11 +97,32 @@ public static class DependencyInjection
         services.AddScoped<ICurrentUserService, CurrentUserService>();
         services.AddScoped<IAuditService, AuditService>();
         services.AddScoped<IAreaService, AreaService>();
+        services.AddScoped<Portal.Infrastructure.Financial.Cartera.CarteraService>();
+        services.AddScoped<Portal.Infrastructure.Financial.Cartera.CarteraOperations>();
         services.AddScoped<IProductionOrderService, ProductionOrderService>();
         services.AddScoped<Portal.Application.Commercial.Reports.ICommercialReportService, Portal.Infrastructure.Commercial.Reports.CommercialReportService>();
+        services.AddScoped<Portal.Application.Commercial.Rmfc.IRmfcReportService, Portal.Infrastructure.Commercial.Rmfc.RmfcReportService>();
+        services.AddScoped<Portal.Application.Commercial.Trafico.ITraficoService, Portal.Infrastructure.Commercial.Trafico.TraficoService>();
+        services.AddSingleton<Portal.Infrastructure.Commercial.Trafico.TraficoSellerCatalog>();
+        services.AddScoped<Portal.Infrastructure.Commercial.Trafico.TraficoExecutives>();
+        services.AddScoped<Portal.Infrastructure.Commercial.Trafico.TraficoImportedSnapshot>();
+        services.AddScoped<Portal.Infrastructure.Commercial.SalesControl.SalesControlSources>();
+        services.AddScoped<Portal.Application.Commercial.SalesControl.ISalesControlService, Portal.Infrastructure.Commercial.SalesControl.SalesControlService>();
+        services.AddScoped<Portal.Application.Commercial.SalesDashboard.ISalesDashboardService, Portal.Infrastructure.Commercial.SalesDashboard.SalesDashboardService>();
+        services.AddScoped<Portal.Application.Commercial.QuotationDashboard.IQuotationDashboardService, Portal.Infrastructure.Commercial.QuotationDashboard.QuotationDashboardService>();
+        services.AddOptions<Portal.Application.Commercial.Reports.ReportJobOptions>()
+            .Bind(configuration.GetSection("ReportJobs"))
+            .Validate(value => value.MaximumPendingPerUser is > 0 and <= 20 && value.MaximumAttempts is > 0 and <= 10
+                && value.LeaseSeconds is >= 30 and <= 3600 && value.MaximumResultBytes > 0, "Report job limits are invalid.")
+            .ValidateOnStart();
+        services.AddScoped<Portal.Infrastructure.Commercial.Reports.ReportJobService>();
+        services.AddScoped<Portal.Infrastructure.Commercial.Reports.CommercialTrashService>();
+        services.AddHostedService<Portal.Infrastructure.Commercial.Reports.ReportJobWorker>();
         services.AddScoped<IQuotationImporter, EmlazeQuotationImporter>();
         services.AddSingleton<IProductionOrderDocumentStorage, FileSystemProductionOrderDocumentStorage>();
         services.AddHostedService<CommercialNotificationOutboxWorker>();
+        services.AddScoped<ExternalProductionPackage>();
+        services.AddHostedService<ExternalProductionWorker>();
         services.AddScoped<IPermissionService, PermissionService>();
         services.AddScoped<IRoleService, RoleService>();
         services.AddScoped<IUserService, UserService>();

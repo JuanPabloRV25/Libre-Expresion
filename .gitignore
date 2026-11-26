@@ -49,3 +49,7 @@ temp/
 *.tmp
 *.swp
 *~
+
+# Python operational checks
+__pycache__/
+*.pyc

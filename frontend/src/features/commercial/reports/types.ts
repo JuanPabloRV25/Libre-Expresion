@@ -6,7 +6,7 @@ export interface OpRecord {
 }
 export interface SalesDetail {
   id: string; sourceId: string; sourceFile: string; sheet: string; sourceRow: number
-  number: string; date: string; client: string; term: string; rawAmount: number; detail: string
+  number: string; date: string; client: string; term: string; rawAmount: number; sourceAmountMissing?: boolean; detail: string
   line: string; seller: string; managerOp: string; documentId: string; matchKey: string
   selectedOpId: string | null; selectedOpNumber: string; selectedProduct: string
   usePortalCode: boolean
@@ -24,12 +24,17 @@ export interface SalesGroup {
   key: string; documentId: string; number: string; date: string; op: string; product: string
   client: string; term: string; amount: number | null; factura: string; line: string; seller: string
   details: string[]; detailIds: string[]; issues: string[]; modified: boolean
-  amountMode?: 'automatic' | 'manual' | 'validation' | 'legacy'; opCount?: number
+  amountMode?: 'automatic' | 'manual' | 'validation' | 'legacy' | 'remission' | 'corrected'; opCount?: number
+  saleCorrection?: boolean
+  isRemission?: boolean
 }
 export interface ReportSummary {
   id: string; name: string; version: number; updatedAt: string; lastExportedVersion: number | null
+  createdAt?: string; reportNumber?: number
 }
 export interface SalesReport extends ReportSummary {
+  canEdit?: boolean
+  historySnapshotId?: string | null
   data: { currentSourceId: string; sourceFile: string; sha256: string; details: SalesDetail[]
     documents: SalesDocument[]; edits: GroupEdit[]; unappliedEdits: GroupEdit[]; warnings: string[]
     sourceWarningEvidence?: { warning: string; rows: ReviewSourceRow[] }[]
@@ -43,6 +48,14 @@ export interface PreparedRowEdit {
   key: string; op?: string; factura?: string; number?: string; date?: string; client?: string
   term?: string; amount?: number | null; setAmount?: boolean; detail?: string; line?: string
   seller?: string; historyIds?: string[]; historyReferenceId?: string; restore?: boolean
+}
+export interface SaleCorrection {
+  key: string; reason: string
+  parts: { detailIds: string[]; historyId: string; amount: number | null }[]
+}
+export interface RemissionFields {
+  op: string; factura: string; number: string; date: string; client: string; term: string
+  amount: number | null; detail: string; line: string; seller: string
 }
 export interface ReportChange {
   id: string; rowKey: string | null; kind: string; field: string; before: string[]; after: string
@@ -75,7 +88,7 @@ export interface ReviewCase {
   findings: ReviewFinding[]
 }
 export interface ReviewDecision {
-  id: string; caseId: string; findingIds: string[]; action: ReviewAction | 'field_edit'; before: string; after: string
+  id: string; caseId: string; findingIds: string[]; action: ReviewAction | 'field_edit' | 'correct_sale'; before: string; after: string
   historyIds: string[]; actor: string; occurredAt: string; reportVersion: number; contentFingerprint: string
 }
 export interface ReviewApproval { actor: string; occurredAt: string; reportVersion: number; contentFingerprint: string; valid: boolean }
@@ -86,6 +99,7 @@ export interface ReviewSummary {
 export interface ReportReview {
   schemaVersion: number; policyVersion: number; cases: ReviewCase[]; decisions: ReviewDecision[]
   approvals: ReviewApproval[]; summary: ReviewSummary
+  archivedCases?: ReviewCase[]
 }
 export interface ReviewCommand {
   caseId: string; findingIds: string[]; action: ReviewAction; historyIds?: string[]; op?: string

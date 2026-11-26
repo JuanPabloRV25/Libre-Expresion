@@ -29,7 +29,7 @@ public sealed class ReportSourceSamplesTests
                 250m, "Dato manual", "Línea B", "Comercial B", ["Detalle independiente"], ["detail-c"], [], false)
         ];
         using var exported = new XSSFWorkbook(new MemoryStream(ReportExcel.ExportSales(rows)));
-        Assert.Equal(new[] { "VENTAS ", "CUMPLIMIENTO" }, Enumerable.Range(0, exported.NumberOfSheets).Select(exported.GetSheetName));
+        Assert.Equal(new[] { "VENTAS " }, Enumerable.Range(0, exported.NumberOfSheets).Select(exported.GetSheetName));
         var sheet = exported.GetSheetAt(0);
         var templateSheet = template.GetSheetAt(0);
         Assert.Equal(new[] { "NUMERO OP", "FACTURA", "NUMERO", "FECHA", "NOMBRE", "PLAZO", "VALOR_BRUT", "DETALLE", "LINEA", "VENDEDOR" },
@@ -73,10 +73,8 @@ public sealed class ReportSourceSamplesTests
             Assert.Equal(expectedFont.IsBold, actualFont.IsBold);
             Assert.Equal(expectedFont.Color, actualFont.Color);
         }
-        var fulfillment = exported.GetSheetAt(1);
-        Assert.Equal(111, FormulaCoordinates(fulfillment).Length);
-        Assert.Equal(FormulaCoordinates(template.GetSheetAt(1)), FormulaCoordinates(fulfillment));
-        Assert.Equal("B23:I23", fulfillment.GetMergedRegion(0).FormatAsString());
+        Assert.Null(exported.GetSheet("CUMPLIMIENTO"));
+        Assert.Contains("$B$2:$K$5", exported.GetPrintArea(0));
     }
 
     private sealed class SourceSampleFactAttribute : FactAttribute

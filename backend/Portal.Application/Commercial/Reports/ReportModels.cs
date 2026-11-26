@@ -29,6 +29,7 @@ public sealed class SalesDetail
     public string Client { get; set; } = "";
     public string Term { get; set; } = "";
     public decimal RawAmount { get; set; }
+    public bool SourceAmountMissing { get; set; }
     public string Detail { get; set; } = "";
     public string Line { get; set; } = "";
     public string Seller { get; set; } = "";
@@ -68,6 +69,14 @@ public sealed class SalesGroupEdit
 
 public sealed class SalesReportData
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<TrashedReportRow>? TrashedRows { get; set; }
+    public bool ImportedFinalWorkbook { get; set; }
+    public string? SourceMonth { get; set; }
+    // Manual rows belong to this report's saved result, never to the Manager source.
+    // Prepared reports keep their baseline in AutomaticRows like every other row.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<SalesGroup>? Remissions { get; set; }
     public PreparedReportData? Preparation { get; set; }
     public Guid CurrentSourceId { get; set; }
     public string SourceFile { get; set; } = "";
@@ -78,6 +87,17 @@ public sealed class SalesReportData
     public List<SalesGroupEdit> UnappliedEdits { get; set; } = [];
     public List<string> Warnings { get; set; } = [];
     public List<ReportSourceWarningEvidence> SourceWarningEvidence { get; set; } = [];
+}
+
+public sealed class TrashedReportRow
+{
+    public SalesGroup Row { get; set; } = null!;
+    public int Position { get; set; }
+    public string[] FollowingKeys { get; set; } = [];
+    public List<ReportReviewCase> Cases { get; set; } = [];
+    public DateTimeOffset DeletedAt { get; set; }
+    public Guid DeletedByUserId { get; set; }
+    public string Reason { get; set; } = "";
 }
 
 // Source evidence describes the unchanged workbook; it is not an extra sale or
@@ -103,19 +123,32 @@ public sealed record SalesGroup(string Key, string DocumentId, string Number, st
     string Line, string Seller, string[] Details, string[] DetailIds, string[] Issues,
     bool Modified)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsRemission { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? AmountMode { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public int? OpCount { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SaleCorrection { get; init; }
 }
 public sealed record DocumentControl(string Id, string Number, string Client,
     decimal? Expected, decimal Distributed, decimal? Difference);
 public sealed record ReportDto(Guid Id, string Name, int Version, DateTimeOffset UpdatedAt,
     int? LastExportedVersion, SalesReportData Data, SalesGroup[] Groups,
     DocumentControl[] Controls, bool CanExport, bool CanExportDraft = false,
-    bool CanApprove = false, bool CanExportFinal = false);
+    bool CanApprove = false, bool CanExportFinal = false)
+{
+    public bool CanEdit { get; init; }
+    public Guid? HistorySnapshotId { get; init; }
+    public DateTimeOffset CreatedAt { get; init; }
+}
 public sealed record ReportSummary(Guid Id, string Name, int Version, DateTimeOffset UpdatedAt,
-    int? LastExportedVersion);
+    int? LastExportedVersion)
+{
+    public DateTimeOffset CreatedAt { get; init; }
+    public long ReportNumber { get; init; }
+}
 public sealed record SaveReportRequest(int Version, string Name, List<DetailDecision> Details,
     List<SalesGroupEdit> Edits, List<DocumentDecision> Documents);
 public sealed record DetailDecision(string Id, Guid? SelectedOpId, bool UsePortalCode,
@@ -124,7 +157,11 @@ public sealed record DocumentDecision(string Id, decimal? ConfirmedAmount, strin
 public sealed record ExportReportRequest(int Version);
 public sealed record ApproveReportRequest(int Version);
 public sealed record SavePreparedReportRequest(int Version, string? Name, List<PreparedRowEdit> RowEdits,
-    List<ReportReviewCommand>? Decisions = null);
+    List<ReportReviewCommand>? Decisions = null, List<SaleCorrectionCommand>? SaleCorrections = null);
+public sealed record SaleCorrectionCommand(string Key, List<SaleCorrectionPart> Parts, string? Reason = null);
+public sealed record SaleCorrectionPart(string[] DetailIds, Guid HistoryId, decimal? Amount);
+public sealed record AddRemissionRequest(int Version, string? Op, string? Factura, string? Number,
+    string? Date, string? Client, string? Term, decimal? Amount, string? Detail, string? Line, string? Seller);
 public sealed record SaveOpRecordRequest(OpRecordData Data, string? ExpectedCapturedAt = null);
 public sealed record SourceReplacementPreview(string FileName, bool Identical, int Retained,
     int Added, int Removed, ReportDto Preview);

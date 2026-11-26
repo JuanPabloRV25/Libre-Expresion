@@ -24,6 +24,46 @@ suite runs with `--filter 'Category!=Postgres'`.
 
 # Commercial reports browser validation
 
+Run `numeric-separators.mjs` against an isolated loopback frontend (default
+`http://127.0.0.1:5188`) for Colombian numeric formatting in real business forms.
+It checks typing and replacement/paste, decimal comma, negative/zero/empty values,
+caret and deletion around grouping dots, required validation, numeric JSON values
+and unchanged identifiers in prepared/legacy monthly reports, RMFC and commercial/
+production order fields. API data is fictitious and every request is intercepted;
+remote HTTP resources are blocked. Set `PORTAL_NUMERIC_ARTIFACT_DIR` for screenshots
+and the request/payload evidence in `result.json` (system temporary directory by
+default). It uses the installed Playwright/browser settings below.
+
+Run `monthly-remissions.mjs` against an isolated loopback frontend (default
+`http://127.0.0.1:5187`) to validate the numbered monthly list and manual remissions.
+It reuses the installed Playwright/browser, intercepts all API calls with fictitious
+reports and blocks remote HTTP resources. It checks the ten required table fields,
+empty/whitespace validation, cancel/close/Escape, retained input after a conflict,
+one request on a rapid double click, prepared/legacy results and totals, approval
+invalidation, reload, read-only permissions, red row presentation and 320–1440 px
+layout. Set `PORTAL_REMISSIONS_ARTIFACT_DIR` for screenshots and `result.json`;
+the default is a system temporary directory. Use the Playwright settings below.
+This validates real Vue interaction and API request shape with a synthetic server;
+backend persistence, concurrency and XLSX output require the integration tests.
+
+Run `scalability-report-contracts.mjs` against an isolated loopback frontend
+(default `http://127.0.0.1:5186`) for the current paginated API and durable-job
+contracts. It rejects unhandled API routes and blocks remote HTTP resources;
+all accounts, historical OPs, reports and files are fictitious. It checks remote
+saved-report/register pagination and search, preparation recovery after reload,
+compact workspaces and saves, snapshot candidate paging, retention of edits
+after an error, export jobs/downloads, explicit cancellation, and RMFC at
+1440/390/320 px without adding a download. This is UI/contract validation, not a
+real backend, persistence test or capacity measurement.
+
+Set `PORTAL_PLAYWRIGHT_MODULE` to Playwright's `index.mjs` (use a `file:///` URL
+on Windows), `PORTAL_BROWSER_CHANNEL=chrome` when using installed Chrome,
+`PORTAL_TEST_FRONTEND_URL`, and optionally `PORTAL_SCALABILITY_ARTIFACT_DIR`.
+Screenshots and a JSON request/check summary go to that directory; by default
+they use the system temporary directory rather than the repository. Do not run
+this script against DEV or PROD. The older scripts below retain broader legacy
+fixtures; they do not constitute a certificate of the new paging/job contracts.
+
 Run `commercial-reports.mjs` with the same Playwright settings and an isolated
 frontend URL (default `http://127.0.0.1:5178`). It uses synthetic data and checks
 preparation, all three details, manual FACTURA, amount reconciliation, saving,
@@ -57,3 +97,11 @@ require a disposable database named exactly `portal_plan003_tests`. Never point
 these tests at an operational database. Ordinary backend tests exclude both
 Postgres categories. `ReportSourceSamplesTests` is a local, optional read-only
 check using `PORTAL_REPORT_FIXTURE_DIR`; source workbooks are not committed.
+
+`external-production.mjs` verifies the external supplier modal with intercepted
+synthetic API responses: required destination/pedido, document applicability,
+load/send errors, stable idempotency key, busy lock, uncertain retry acknowledgement,
+focus restoration and 320/390px layouts. It also simulates the HTTP DEV origin
+without crypto.randomUUID. Use PORTAL_EXTERNAL_SCREENSHOTS for optional evidence.
+Backend external delivery tests use a simulated sender; PostgreSQL tests only allow
+the disposable portal_external_tests database (PORTAL_TEST_EXTERNAL_POSTGRES_CONNECTION).

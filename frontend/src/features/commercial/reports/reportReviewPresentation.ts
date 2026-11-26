@@ -1,4 +1,4 @@
-import type { PreparedRowEdit, ReportReview, ReviewAction, ReviewCase, ReviewCommand, ReviewFinding, SalesGroup } from './types'
+import type { PreparedRowEdit, ReportReview, ReviewAction, ReviewCase, ReviewCommand, ReviewDecision, ReviewFinding, SalesGroup } from './types'
 import { amountCanBeEdited, amountPresentation, finalFields, rowDraft, type FinalField } from './preparedReport'
 
 // Presentation only: the server owns classification, counts, resolutions and capabilities.
@@ -19,8 +19,8 @@ export function reviewFindingLabel(finding: ReviewFinding): string {
   if (finding.resolution === 'resolved') return 'Resuelto automáticamente'
   return finding.initialClassification === 'conflict' ? 'Conflicto pendiente' : 'Requiere validación'
 }
-export function reviewDecisionLabel(action: ReviewAction | 'field_edit'): string {
-  return { keep_na: 'Mantener N/A', set_manual_op: 'OP escrita por la auxiliar', select_candidates: 'OPs elegidas por la auxiliar', field_edit: 'Corrección guardada' }[action]
+export function reviewDecisionLabel(action: ReviewDecision['action']): string {
+  return { keep_na: 'Mantener N/A', set_manual_op: 'OP escrita por la auxiliar', select_candidates: 'OPs elegidas por la auxiliar', field_edit: 'Corrección guardada', correct_sale: 'OP y valor bruto corregidos' }[action]
 }
 export function reviewCommand(item: ReviewCase, findingIds: string[], action: ReviewAction, historyIds: string[] = [], op = ''): ReviewCommand {
   if (!findingIds.length || findingIds.some(id => !item.findings.some(finding => finding.id === id && finding.resolution === 'pending' && finding.allowedActions.includes(action))))

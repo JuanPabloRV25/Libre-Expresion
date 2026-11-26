@@ -13,7 +13,7 @@ const approval = computed(() => [...review.value.approvals].reverse().find(item 
 <template>
   <section class="rw-review-summary" aria-labelledby="rw-review-title">
     <header>
-      <div><h2 id="rw-review-title">INFORME DE VENTAS MENSUAL</h2><ReportSourceIdentity :source-file="report.data.sourceFile" :version="report.version" /></div>
+      <div><h2 id="rw-review-title">Reporte de ventas</h2><ReportSourceIdentity :source-file="report.data.sourceFile" :version="report.version" /></div>
       <span class="rw-review-state"><ShieldCheck v-if="report.canExportFinal" :size="18" /><ListChecks v-else :size="18" />{{ report.canExportFinal ? 'Aprobado' : 'Borrador' }}</span>
     </header>
     <dl class="rw-review-counts" aria-label="Resultado de la preparación">

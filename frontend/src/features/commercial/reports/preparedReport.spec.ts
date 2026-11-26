@@ -20,6 +20,11 @@ describe('prepared row edits', () => {
     expect(rowPatch(row, { ...rowDraft(row), amount: 0 })).toEqual({ key: 'row', amount: 0, setAmount: true })
     expect(rowPatch({ ...row, amount: 10 }, rowDraft(row))).toEqual({ key: 'row', amount: null, setAmount: true })
   })
+  it('saves a remission OP and its manually declared amount together', () => {
+    const remission: SalesGroup = { ...row, op: '00123', amount: 100, amountMode: 'remission', isRemission: true }
+    expect(rowPatch(remission, { ...rowDraft(remission), op: '00456', amount: 0 })).toEqual({ key: 'row', op: '00456', amount: 0, setAmount: true })
+    expect(amountPresentation(remission)?.label).toBe('Manual · remisión')
+  })
   it('does not replay earlier saved fields when changing a different field', () => {
     const saved = { ...row, factura: 'Manual', amount: 0 }
     expect(rowPatch(saved, { ...rowDraft(saved), client: 'Nuevo' })).toEqual({ key: 'row', client: 'Nuevo' })

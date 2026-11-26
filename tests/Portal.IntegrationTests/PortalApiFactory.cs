@@ -19,14 +19,21 @@ public sealed class PortalApiFactory : WebApplicationFactory<Program>
     private readonly string? postgresConnectionString;
     private readonly Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor? saveInterceptor;
     private readonly bool disableCommercialOutboxWorker;
+    private readonly bool disableReportJobWorker;
+    private readonly bool emailEnabled;
+    private readonly TimeProvider? timeProvider;
 
     public PortalApiFactory(TimeSpan? passwordResetTokenLifespan = null, string? postgresConnectionString = null,
-        Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor? saveInterceptor = null, bool disableCommercialOutboxWorker = false)
+        Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor? saveInterceptor = null, bool disableCommercialOutboxWorker = false,
+        bool disableReportJobWorker = false, bool emailEnabled = true, TimeProvider? timeProvider = null)
     {
         this.passwordResetTokenLifespan = passwordResetTokenLifespan;
         this.postgresConnectionString = postgresConnectionString;
         this.saveInterceptor = saveInterceptor;
         this.disableCommercialOutboxWorker = disableCommercialOutboxWorker;
+        this.disableReportJobWorker = disableReportJobWorker;
+        this.emailEnabled = emailEnabled;
+        this.timeProvider = timeProvider;
     }
 
     public TestEmailSender EmailSender { get; } = new();
@@ -39,7 +46,7 @@ public sealed class PortalApiFactory : WebApplicationFactory<Program>
             {
                 ["DATABASE_SEEDING_ENABLED"] = "false",
                 ["ConnectionStrings:PortalDb"] = string.Empty,
-                ["Email:Enabled"] = "true",
+                ["Email:Enabled"] = emailEnabled.ToString(),
                 ["Email:Host"] = "smtp.example.test",
                 ["Email:Port"] = "1025",
                 ["Email:UseTls"] = "false",
@@ -51,6 +58,14 @@ public sealed class PortalApiFactory : WebApplicationFactory<Program>
             }));
         builder.ConfigureServices(services =>
         {
+            if (timeProvider is not null)
+            {
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton(timeProvider);
+            }
+            var externalWorker = services.FirstOrDefault(service => service.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService)
+                && service.ImplementationType == typeof(Portal.Infrastructure.Commercial.ProductionOrders.ExternalProductionWorker));
+            if (externalWorker is not null) services.Remove(externalWorker);
             services.RemoveAll<DbContextOptions<ApplicationDbContext>>();
             services.RemoveAll<ApplicationDbContext>();
             services.AddDbContext<ApplicationDbContext>(options =>
@@ -63,6 +78,12 @@ public sealed class PortalApiFactory : WebApplicationFactory<Program>
             {
                 var worker = services.FirstOrDefault(service => service.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService)
                     && service.ImplementationType == typeof(Portal.Infrastructure.Commercial.ProductionOrders.CommercialNotificationOutboxWorker));
+                if (worker is not null) services.Remove(worker);
+            }
+            if (disableReportJobWorker)
+            {
+                var worker = services.FirstOrDefault(service => service.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService)
+                    && service.ImplementationType == typeof(Portal.Infrastructure.Commercial.Reports.ReportJobWorker));
                 if (worker is not null) services.Remove(worker);
             }
 

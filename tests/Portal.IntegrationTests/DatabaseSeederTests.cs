@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Portal.Domain.Permissions;
 using Portal.Domain.Commercial.ProductionOrders;
+using Portal.Domain.Financial.Cartera;
 using Portal.Infrastructure.Identity;
 using Portal.Infrastructure.Persistence;
 using Portal.Infrastructure.Persistence.Seeding;
@@ -77,11 +78,11 @@ public sealed class DatabaseSeederTests
                 PasswordVerificationResult.Failed,
                 passwordHasher.VerifyHashedPassword(user, user.PasswordHash!, document));
 
-            Assert.Equal(PermissionCodes.All.Count + CommercialPermissionCodes.All.Count, await context.Permissions.CountAsync());
+            Assert.Equal(PermissionCodes.All.Count + CommercialPermissionCodes.All.Count + CarteraPermissions.All.Length, await context.Permissions.CountAsync());
             var rolePermissions = await context.RolePermissions.ToListAsync();
             var userRoles = await context.Set<ApplicationUserRole>().ToListAsync();
 
-            Assert.Equal(44, rolePermissions.Count); // Reports adds three permissions to Superadmin and Auxiliar Comercial.
+            Assert.Equal(55 + CarteraPermissions.All.Length, rolePermissions.Count);
             Assert.Single(userRoles);
             Assert.All(
                 rolePermissions,
@@ -127,11 +128,11 @@ public sealed class DatabaseSeederTests
 
             Assert.False(user.MustChangePassword);
             Assert.Equal(passwordHashAfterUserUpdate, user.PasswordHash);
-            Assert.Equal(PermissionCodes.All.Count + CommercialPermissionCodes.All.Count, await context.Permissions.CountAsync());
+            Assert.Equal(PermissionCodes.All.Count + CommercialPermissionCodes.All.Count + CarteraPermissions.All.Length, await context.Permissions.CountAsync());
             Assert.Equal(3, await context.Roles.CountAsync());
             Assert.Single(await context.Users.ToListAsync());
             Assert.Single(await context.Set<ApplicationUserRole>().ToListAsync());
-            Assert.Equal(44, await context.RolePermissions.CountAsync());
+            Assert.Equal(55 + CarteraPermissions.All.Length, await context.RolePermissions.CountAsync());
             Assert.Empty(await context.Areas.ToListAsync());
             Assert.Empty(await context.AuditEvents.ToListAsync());
         }

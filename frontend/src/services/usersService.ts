@@ -78,6 +78,7 @@ function list(filters: UserListFilters = {}): Promise<ApiUser[]> {
 
 export const usersService = {
   list,
+  roleOptions: () => getJson<ApiUserRole[]>('/users/role-options'),
   get: (id: string) => getJson<ApiUser>(`/users/${id}`),
   create: (input: CreateUserInput) => postJson<UserCreatedResponse>('/users', input),
   update: (id: string, input: UpdateUserInput) => putJson<ApiUser>(`/users/${id}`, input),

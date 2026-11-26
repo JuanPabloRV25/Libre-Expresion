@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ArrowRight, ClipboardList, Factory, FilePenLine, Plus, RefreshCw } from '@lucide/vue'
 import AppLayout from '../../../layouts/AppLayout.vue'
 import PageHeader from '../../../components/PageHeader.vue'
+import { formatNumber } from '../../../utils/numberFormat'
 import { ApiError } from '../../../api/httpClient'
 import { useAuthStore } from '../../../stores/auth'
 import ProductionOrderStatusBadge from './ProductionOrderStatusBadge.vue'
@@ -58,10 +59,10 @@ onMounted(load)
     </section>
 
     <section class="commercial-metrics" aria-label="Resumen de órdenes">
-      <RouterLink to="/commercial/production-orders?group=active"><span class="metric-symbol is-draft">B</span><strong>{{ drafts }}</strong><small>Borradores comerciales</small></RouterLink>
-      <RouterLink to="/commercial/production-orders?group=active"><span class="metric-symbol is-ready">L</span><strong>{{ ready }}</strong><small>Listas para Producción</small></RouterLink>
-      <RouterLink to="/commercial/production-orders?group=active"><span class="metric-symbol is-progress">P</span><strong>{{ active }}</strong><small>En producción</small></RouterLink>
-      <RouterLink to="/commercial/production-orders?group=closed"><span class="metric-symbol is-done">✓</span><strong>{{ completed }}</strong><small>Finalizadas</small></RouterLink>
+      <RouterLink to="/commercial/production-orders?group=active"><span class="metric-symbol is-draft">B</span><strong>{{ formatNumber(drafts) }}</strong><small>Borradores comerciales</small></RouterLink>
+      <RouterLink to="/commercial/production-orders?group=active"><span class="metric-symbol is-ready">L</span><strong>{{ formatNumber(ready) }}</strong><small>Listas para Producción</small></RouterLink>
+      <RouterLink to="/commercial/production-orders?group=active"><span class="metric-symbol is-progress">P</span><strong>{{ formatNumber(active) }}</strong><small>En producción</small></RouterLink>
+      <RouterLink to="/commercial/production-orders?group=closed"><span class="metric-symbol is-done">✓</span><strong>{{ formatNumber(completed) }}</strong><small>Finalizadas</small></RouterLink>
     </section>
 
     <section class="panel commercial-recent">

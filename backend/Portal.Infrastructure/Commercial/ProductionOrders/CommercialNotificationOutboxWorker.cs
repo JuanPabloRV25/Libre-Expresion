@@ -18,6 +18,8 @@ public sealed class CommercialNotificationOutboxWorker(
     IOptions<EmailOptions> options,
     ILogger<CommercialNotificationOutboxWorker> logger) : BackgroundService
 {
+    internal const int MaximumBatchSize = 10;
+    internal const long ConsumerLockKey = 746206011;
     private static readonly TimeSpan[] RetryDelays =
     [
         TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(15),
@@ -28,9 +30,10 @@ public sealed class CommercialNotificationOutboxWorker(
     {
         while (!stoppingToken.IsCancellationRequested)
         {
+            var processed = 0;
             try
             {
-                await ProcessNextAsync(stoppingToken);
+                processed = await ProcessBatchAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -38,24 +41,62 @@ public sealed class CommercialNotificationOutboxWorker(
             }
             catch (Exception exception)
             {
-                logger.LogError(exception, "Commercial notification outbox cycle failed.");
+                logger.LogError("Commercial notification outbox cycle failed ({ExceptionType}).", exception.GetType().Name);
             }
 
-            await Task.Delay(TimeSpan.FromSeconds(30), timeProvider, stoppingToken);
+            if (processed < MaximumBatchSize)
+            {
+                try { await Task.Delay(TimeSpan.FromSeconds(30), timeProvider, stoppingToken); }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+            }
         }
     }
 
-    internal async Task ProcessNextAsync(CancellationToken cancellationToken)
+    internal async Task ProcessNextAsync(CancellationToken cancellationToken) =>
+        _ = await ProcessOneAsync(cancellationToken);
+
+    internal async Task<int> ProcessBatchAsync(CancellationToken cancellationToken, int maximumMessages = MaximumBatchSize)
+    {
+        var processed = 0;
+        while (processed < Math.Clamp(maximumMessages, 1, MaximumBatchSize) && !cancellationToken.IsCancellationRequested)
+        {
+            if (!await ProcessOneAsync(cancellationToken)) break;
+            processed++;
+        }
+        return processed;
+    }
+
+    private async Task<bool> ProcessOneAsync(CancellationToken cancellationToken)
     {
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var emailSender = scope.ServiceProvider.GetRequiredService<IEmailSender>();
+        // The lock is transaction-scoped, so a dead process/connection releases
+        // ownership automatically. It coordinates cooperating PG consumers; it
+        // cannot make an SMTP side effect and a database commit atomic.
+        await using var transaction = db.Database.IsNpgsql()
+            ? await db.Database.BeginTransactionAsync(cancellationToken) : null;
+        if (transaction is not null)
+        {
+            var acquired = await db.Database.SqlQuery<bool>($"SELECT pg_try_advisory_xact_lock({ConsumerLockKey}) AS \"Value\"")
+                .SingleAsync(cancellationToken);
+            if (!acquired) return false;
+        }
+        var processed = await ProcessAvailableAsync(db, emailSender, cancellationToken);
+        if (transaction is not null) await transaction.CommitAsync(cancellationToken);
+        return processed;
+    }
+
+    private async Task<bool> ProcessAvailableAsync(ApplicationDbContext db, IEmailSender emailSender,
+        CancellationToken cancellationToken)
+    {
         var now = timeProvider.GetUtcNow();
         var item = await db.CommercialNotificationOutbox
             .Where(candidate => candidate.Status == CommercialOutboxStatus.Pending && candidate.NextAttemptAt <= now)
             .OrderBy(candidate => candidate.CreatedAt)
+            .ThenBy(candidate => candidate.Id)
             .FirstOrDefaultAsync(cancellationToken);
-        if (item is null) return;
+        if (item is null) return false;
 
         var recipient = await db.Users.AsNoTracking().SingleOrDefaultAsync(user => user.Id == item.RecipientUserId, cancellationToken);
         var order = await db.ProductionOrders.AsNoTracking().SingleOrDefaultAsync(candidate => candidate.Id == item.ProductionOrderId, cancellationToken);
@@ -64,7 +105,7 @@ public sealed class CommercialNotificationOutboxWorker(
             item.Status = CommercialOutboxStatus.Failed;
             item.LastError = "Recipient or order is unavailable.";
             await db.SaveChangesAsync(cancellationToken);
-            return;
+            return true;
         }
 
         if (!IsCurrentNotification(item, order))
@@ -72,7 +113,7 @@ public sealed class CommercialNotificationOutboxWorker(
             item.Status = CommercialOutboxStatus.Failed;
             item.LastError = "Superseded: la orden ya no corresponde a esta solicitud de revisión o corrección.";
             await db.SaveChangesAsync(cancellationToken);
-            return;
+            return true;
         }
 
         item.Attempts++;
@@ -82,7 +123,9 @@ public sealed class CommercialNotificationOutboxWorker(
         try
         {
             if (!options.Value.Enabled) throw new InvalidOperationException("Email delivery is disabled.");
-            await emailSender.SendAsync(CreateMessage(item, recipient.Email, order), cancellationToken);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60), timeProvider);
+            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+            await emailSender.SendAsync(CreateMessage(item, recipient.Email, order), attempt.Token);
             item.Status = CommercialOutboxStatus.Sent;
             item.SentAt = timeProvider.GetUtcNow();
             item.LastError = null;
@@ -93,16 +136,18 @@ public sealed class CommercialNotificationOutboxWorker(
         }
         catch (Exception exception)
         {
-            item.LastError = Truncate(exception.GetType().Name + ": " + exception.Message, 1000);
+            item.LastError = exception.GetType().Name;
             if (item.Attempts >= RetryDelays.Length) item.Status = CommercialOutboxStatus.Failed;
-            logger.LogWarning(exception, "Commercial notification {OutboxId} failed on attempt {Attempt}.", item.Id, item.Attempts);
+            logger.LogWarning("Commercial notification {OutboxId} failed on attempt {Attempt} ({ExceptionType}).",
+                item.Id, item.Attempts, exception.GetType().Name);
         }
         await db.SaveChangesAsync(cancellationToken);
+        return true;
     }
 
     private EmailMessage CreateMessage(CommercialNotificationOutbox item, string email, ProductionOrder order)
     {
-        var code = $"OP-{order.CreatedAt.Year}-{order.Consecutive:00000}";
+        var code = $"OP-{order.CreatedAt.Year}-{order.Consecutive:00000} · V{order.RevisionNumber}";
         var link = new Uri(new Uri(options.Value.PortalBaseUrl.TrimEnd('/') + "/"), $"commercial/production-orders/{order.Id}").ToString();
         var encodedCode = HtmlEncoder.Default.Encode(code);
         var encodedClient = HtmlEncoder.Default.Encode(order.ClientName ?? "Sin cliente");
@@ -120,12 +165,10 @@ public sealed class CommercialNotificationOutboxWorker(
 
         return new EmailMessage(
             email,
-            $"[{options.Value.EnvironmentLabel}] Nueva orden para revisión: {code}",
-            $"<p>Tienes una nueva orden para revisión comercial.</p><p><strong>{encodedCode}</strong><br>Cliente: {encodedClient}</p><p><a href=\"{encodedLink}\">Revisar en el Portal</a></p>",
-            $"Tienes una nueva orden para revisión comercial. {code}. Cliente: {order.ClientName ?? "Sin cliente"}.\n{link}");
+            $"[{options.Value.EnvironmentLabel}] OP para revisión: {code}",
+            $"<p>Tienes una versión de OP para revisión comercial.</p><p><strong>{encodedCode}</strong><br>Cliente: {encodedClient}</p><p><a href=\"{encodedLink}\">Revisar en el Portal</a></p>",
+            $"Tienes una versión de OP para revisión comercial. {code}. Cliente: {order.ClientName ?? "Sin cliente"}.\n{link}");
     }
-
-    private static string Truncate(string value, int length) => value.Length <= length ? value : value[..length];
 
     internal static bool IsCurrentNotification(CommercialNotificationOutbox item, ProductionOrder order)
     {

@@ -1,4 +1,5 @@
 import type { ReportChange, ReportReview, SalesDetail, SalesGroup } from './types'
+import { formatNumber } from '../../../utils/numberFormat'
 
 export interface ChangeAction {
   id: string
@@ -28,10 +29,9 @@ const fields: Record<string, string> = {
   Columnas: 'Columnas excluidas', Archivo: 'Archivo', Fila: 'Fila',
 }
 export function changeFieldLabel(field: string) { return fields[field] || field }
-const money = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 2 })
 export function changeValue(field: string, value: string): string {
   if (!value.trim()) return 'Celda vacía'
-  if (field === 'VALOR_BRUT' && Number.isFinite(Number(value))) return money.format(Number(value))
+  if (field === 'VALOR_BRUT' && Number.isFinite(Number(value))) return formatNumber(Number(value), { maximumFractionDigits: 2 })
   if (field === 'FECHA' && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value.split('-').reverse().join('/')
   return value
 }
@@ -51,6 +51,14 @@ function action(change: ReportChange, row?: SalesGroup, review?: ReportReview | 
   let text: string
   let explanation = '', status: ChangeAction['status'] = 'changed', comparison = changeComparison(change)
   switch (change.kind) {
+    case 'sale_separated':
+      text = 'Separaste una venta y confirmaste su OP y valor bruto.'
+      explanation = change.reason
+      break
+    case 'sale_corrected':
+      text = 'Corregiste la OP y el valor bruto de esta venta.'
+      explanation = change.reason
+      break
     case 'columns_removed':
       text = 'Excluimos IVA, TOTAL y NUMERO_REM.'
       explanation = 'Estas columnas del Informe de ventas no se necesitan en VENTAS MES.'

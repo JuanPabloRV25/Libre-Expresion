@@ -14,48 +14,58 @@ public sealed partial class CommercialReportService
 
     private async Task<ProductionOrderReportRecord[]> ActiveOps(CancellationToken ct)
     {
-        var all = await db.Set<ProductionOrderReportRecord>().AsNoTracking().ToArrayAsync(ct);
-        return all.Select(r => (Record: r, Data: RegisterData(r)))
-            .Where(x => !x.Data.SupersededById.HasValue)
-            .GroupBy(x => x.Data.RegistryId ?? x.Record.ProductionOrderId ?? x.Record.Id)
-            .Select(g => g.OrderByDescending(x => x.Record.CapturedAt)
-                .ThenByDescending(x => x.Data.RegistryVersion).ThenByDescending(x => x.Record.OrderVersion).First().Record)
+        return (await OpRegisterProjectionQuery.ActiveAsync(db, ct))
             .OrderBy(r => r.SourceId).ThenBy(r => r.SourceRow).ThenBy(r => r.CapturedAt).ThenBy(r => r.Id).ToArray();
     }
 
     private async Task<ReportDto> PrepareReport(byte[] bytes, string fileName, CancellationToken ct)
     {
         var user = await User(ReportPermissionCodes.Edit, ct);
+        var owner = await CommercialReportAccess.WorkspaceOwner(db, user, ct);
+        CommercialReportAccess.RequireEdit(user, owner);
         await PreparationGate.WaitAsync(ct);
         try
         {
             // PostgreSQL lock also covers requests received by another API process.
-            await using var transaction = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+            await using var transaction = db.Database.IsRelational() && db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
             if (db.Database.IsNpgsql())
                 await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(746204004)", ct);
             var hash = Hash(bytes);
             var source = await db.Set<CommercialReportSource>().SingleOrDefaultAsync(s =>
-                s.OwnerUserId == user.Id && s.Kind == "manager" && s.Sha256 == hash, ct);
+                s.OwnerUserId == owner && s.Kind == "manager" && s.Sha256 == hash, ct);
             var isNewSource = source is null;
-            source ??= Source(bytes, fileName, "manager", user.Id);
+            source ??= Source(bytes, fileName, "manager", owner);
             var data = ReportExcel.ReadSales(bytes, source.Id, source.FileName, source.Sha256, preparationMode: true);
             var history = (await ActiveOps(ct)).Select(OpDto).ToList();
-            var prepared = ReportPreparationEngine.Prepare(data, history);
+            var prepared = data.Preparation ?? ReportPreparationEngine.Prepare(data, history);
+            if (data.ImportedFinalWorkbook)
+            {
+                prepared.History = history;
+                prepared.HistoryFingerprint = ReportPreparationEngine.HistoryFingerprint(history);
+            }
             ReportReviewPolicy.Reconcile(data);
             prepared.IdentityKey = SalesReportEngine.Key($"prepared-v{ReportPreparationEngine.CurrentRuleVersion}", "normalization-v1", "review-v1",
                 source.Sha256, prepared.HistoryFingerprint);
-            var existing = await db.Set<CommercialReport>().AsNoTracking().Where(r => r.OwnerUserId == user.Id).ToArrayAsync(ct);
-            var same = existing.FirstOrDefault(r => Data(r).Preparation?.IdentityKey == prepared.IdentityKey);
+            var same = await db.Set<CommercialReport>().IgnoreQueryFilters().Include(r => r.HistorySnapshot).ThenInclude(s => s!.Entries)
+                .SingleOrDefaultAsync(r => r.OwnerUserId == owner && r.PreparationIdentity == prepared.IdentityKey, ct);
+            // The compatibility fallback scans only reports not projected yet; never reinterpret a legacy identity.
+            if (same is null)
+            {
+                var legacy = await db.Set<CommercialReport>().IgnoreQueryFilters().Where(r => r.OwnerUserId == owner && r.MetadataVersion == 0).ToArrayAsync(ct);
+                same = legacy.FirstOrDefault(r => Data(r).Preparation?.IdentityKey == prepared.IdentityKey);
+            }
+            if (same?.DeletedAt is not null)
+                throw new ReportValidationException("Este informe está en la papelera. Restáuralo para conservar su identidad y sus ajustes.", 409);
             if (same is not null) return Dto(same, user: user);
             var name = "Ventas — " + source.FileName;
             var report = new CommercialReport
             {
-                Id = Guid.NewGuid(), OwnerUserId = user.Id, Name = name[..Math.Min(name.Length, 180)],
+                Id = Guid.NewGuid(), OwnerUserId = owner, Name = name[..Math.Min(name.Length, 180)],
                 CreatedAt = clock.GetUtcNow(), UpdatedAt = clock.GetUtcNow(), DataJson = JsonSerializer.Serialize(data, Json)
             };
             foreach (var change in prepared.Changes)
             { change.ReportVersion = report.Version; change.OccurredAt = report.CreatedAt; }
-            report.DataJson = JsonSerializer.Serialize(data, Json);
+            await StoreData(report, data, ct);
             if (isNewSource) { source.ReportId = report.Id; db.Add(source); }
             db.Add(report);
             Audit(user, report.Id, "commercial.report.prepared", new
@@ -73,9 +83,12 @@ public sealed partial class CommercialReportService
     public async Task<ReportDto> SavePrepared(Guid id, SavePreparedReportRequest request, bool preview, CancellationToken ct)
     {
         var user = await User(ReportPermissionCodes.Edit, ct);
-        var report = await Report(id, user, ct); Version(report, request.Version);
+        var report = await Report(id, user, ct, write: true); Version(report, request.Version);
         var data = Data(report);
-        if (data.Preparation is null) throw new ReportValidationException("Este reporte conserva la edición de su versión anterior.", 409);
+        if (request.SaleCorrections is { Count: > 0 } && (data.Preparation is null ||
+            request.RowEdits is not { Count: 0 } || request.Decisions is { Count: > 0 }))
+            throw new ReportValidationException("Guarda la corrección de ventas por separado de otros ajustes.");
+        if (data.Preparation is null) return await SaveLegacyRemissions(report, data, user, request, preview, ct);
         var previous = Data(report).Preparation;
         if (request.RowEdits is null || request.RowEdits.Any(e => e is null) || request.RowEdits.Count > data.Preparation.Rows.Count ||
             request.RowEdits.Select(e => e.Key).Distinct().Count() != request.RowEdits.Count)
@@ -116,6 +129,7 @@ public sealed partial class CommercialReportService
             ReportPreparationEngine.Apply(data, deferredAmounts, user.Id.ToString());
             ReportReviewPolicy.Reconcile(data, beforeAmounts, user.Id.ToString(), report.Version + 1, clock.GetUtcNow());
         }
+        ReportSaleCorrectionPolicy.Apply(data, request.SaleCorrections ?? [], user.Id.ToString(), report.Version + 1, clock.GetUtcNow());
         foreach (var change in data.Preparation.Changes.Where(c => c.Manual && c.ReportVersion == 0))
         { change.ReportVersion = report.Version + 1; change.OccurredAt = clock.GetUtcNow(); }
         if (preview) return Dto(report, data, user);
@@ -130,10 +144,12 @@ public sealed partial class CommercialReportService
         if (data.Preparation.Review is { } review)
             foreach (var approval in review.Approvals) approval.Valid = false;
         if (request.Name is not null) report.Name = request.Name.Trim();
-        report.DataJson = JsonSerializer.Serialize(data, Json); report.Version++; report.UpdatedAt = clock.GetUtcNow();
+        await StoreData(report, data, ct); report.Version++; report.UpdatedAt = clock.GetUtcNow();
         Audit(user, report.Id, "commercial.report.prepared_edited", new { report.Version, edits = request.RowEdits });
         if (request.Decisions is { Count: > 0 })
             Audit(user, report.Id, "commercial.report.decided", new { report.Version, decisions = request.Decisions });
+        if (request.SaleCorrections is { Count: > 0 })
+            Audit(user, report.Id, "commercial.report.sales_corrected", new { report.Version, corrections = request.SaleCorrections });
         if (previous?.Review?.Approvals.Any(a => a.Valid) == true && data.Preparation.Review?.Approvals.All(a => !a.Valid) == true)
             Audit(user, report.Id, "commercial.report.approval_invalidated", new { report.Version });
         await Commit(ct); return Dto(report, data, user);
@@ -149,7 +165,7 @@ public sealed partial class CommercialReportService
         await PreparationGate.WaitAsync(ct);
         try
         {
-            await using var transaction = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+            await using var transaction = db.Database.IsRelational() && db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
             if (db.Database.IsNpgsql()) await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(746204004)", ct);
             var source = Source(bytes, fileName, "ops", user.Id);
             if (await db.Set<CommercialReportSource>().AsNoTracking().AnyAsync(s => s.Kind == "ops" && s.Sha256 == source.Sha256, ct))

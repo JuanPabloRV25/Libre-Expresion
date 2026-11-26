@@ -38,7 +38,10 @@ public sealed class SmtpEmailSender(IOptions<EmailOptions> options) : IEmailSend
         }
 
         await client.SendAsync(mimeMessage, cancellationToken);
-        await client.DisconnectAsync(true, cancellationToken);
+        // SendAsync has received the server's acceptance. A failure in QUIT must
+        // not turn that accepted delivery into a retryable/uncertain failure.
+        try { await client.DisconnectAsync(true, cancellationToken); }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or SmtpCommandException or SmtpProtocolException) { }
     }
 
     internal static MimeMessage BuildMimeMessage(
@@ -50,12 +53,19 @@ public sealed class SmtpEmailSender(IOptions<EmailOptions> options) : IEmailSend
             settings.FromName,
             settings.FromAddress));
         mimeMessage.To.Add(MailboxAddress.Parse(message.To));
+        foreach (var address in message.AdditionalTo)
+            mimeMessage.To.Add(MailboxAddress.Parse(address));
+        foreach (var address in message.Cc)
+            mimeMessage.Cc.Add(MailboxAddress.Parse(address));
         mimeMessage.Subject = message.Subject;
+        if (message.MessageId is not null) mimeMessage.MessageId = message.MessageId;
         var bodyBuilder = new BodyBuilder
         {
             HtmlBody = message.HtmlBody,
             TextBody = message.TextBody,
         };
+        foreach (var attachment in message.Attachments)
+            bodyBuilder.Attachments.Add(attachment.FileName, attachment.Bytes, ContentType.Parse(attachment.ContentType));
 
         if (message.HtmlBody.Contains("cid:portal-logo", StringComparison.OrdinalIgnoreCase))
         {

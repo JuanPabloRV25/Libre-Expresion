@@ -1,15 +1,17 @@
 using System.Globalization;
 using System.IO.Compression;
 using System.Reflection;
+using System.Xml.Linq;
 using NPOI.SS.UserModel;
 using NPOI.XSSF.UserModel;
 using Portal.Application.Commercial.Reports;
+using Portal.Infrastructure.Spreadsheets;
 
 namespace Portal.Infrastructure.Commercial.Reports;
 
-public static class ReportExcel
+public static partial class ReportExcel
 {
-    public const int MaximumBytes = 10 * 1024 * 1024;
+    public const int MaximumBytes = ExcelWorkbook.MaximumBytes;
     private static readonly CultureInfo Spanish = CultureInfo.GetCultureInfo("es-CO");
     public static readonly string[] SalesHeaders = ["NUMERO", "FECHA", "NOMBRE", "PLAZO", "VALOR_BRUT", "IVA", "TOTAL", "DETALLE", "LINEA", "VENDEDOR", "NUMERO_OP", "NUMERO_REM"];
     public static readonly string[] OpHeaders = ["OP", "F. INGRESO", "COTIZACION", "OC", "NIT", "CLIENTE", "REFERENCIA", "LINEA DE PRODUCCION", "CODIGO PRODUCTO", "PRODUCTO", "MATERIAL", "TINTAS", "TAMAÑO", "TERMINADOS", "TIPO", "F. ENTREGA", "CÓD VENDEDOR", "VENDEDOR", "CANTIDAD", "VALOR UNITARIO", "VALOR TOTAL"];
@@ -17,34 +19,14 @@ public static class ReportExcel
 
     public static XSSFWorkbook Open(byte[] bytes)
     {
-        if (bytes.Length == 0 || bytes.Length > MaximumBytes) throw new ReportValidationException("El archivo debe ser Excel .xlsx y pesar como máximo 10 MB.");
-        try
-        {
-            using var zip = new ZipArchive(new MemoryStream(bytes));
-            if (zip.Entries.Count > 3000 || zip.Entries.Sum(e => e.Length) > 80L * 1024 * 1024 ||
-                zip.Entries.Any(e => e.FullName.EndsWith("vbaProject.bin", StringComparison.OrdinalIgnoreCase)))
-                throw new ReportValidationException("El archivo contiene macros o supera el tamaño permitido al abrirlo.");
-            return new XSSFWorkbook(new MemoryStream(bytes));
-        }
-        catch (ReportValidationException) { throw; }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        { throw new ReportValidationException("No fue posible abrir el Excel. Usa el archivo .xlsx original."); }
+        try { return ExcelWorkbook.Open(bytes); }
+        catch (ExcelWorkbookException error) { throw new ReportValidationException(error.Message); }
     }
 
-    public static string Text(ICell? cell)
-    {
-        if (cell is null) return "";
-        var type = cell.CellType == CellType.Formula ? cell.CachedFormulaResultType : cell.CellType;
-        return type switch
-        {
-            CellType.String => cell.StringCellValue ?? "",
-            CellType.Numeric => cell.NumericCellValue.ToString("0.################", CultureInfo.InvariantCulture),
-            CellType.Boolean => cell.BooleanCellValue ? "SI" : "NO",
-            _ => ""
-        };
-    }
+    public static string Text(ICell? cell) => ExcelWorkbook.Text(cell);
 
-    private static (ISheet Sheet, int Header, Dictionary<string, int> Columns) Find(XSSFWorkbook workbook, string[] headers)
+    private static (ISheet Sheet, int Header, Dictionary<string, int> Columns) Find(XSSFWorkbook workbook, string[] headers,
+        bool salesAmountAlias = false)
     {
         for (var s = 0; s < workbook.NumberOfSheets; s++)
         {
@@ -53,8 +35,22 @@ public static class ReportExcel
             {
                 var row = sheet.GetRow(rowIndex); if (row is null) continue;
                 var columns = new Dictionary<string, int>();
-                foreach (var cell in row.Cells) columns.TryAdd(SalesReportEngine.Normalize(Text(cell)), cell.ColumnIndex);
-                if (headers.All(h => columns.ContainsKey(SalesReportEngine.Normalize(h)))) return (sheet, rowIndex, columns);
+                var duplicateAmount = false;
+                foreach (var cell in row.Cells)
+                {
+                    var key = SalesReportEngine.Normalize(Text(cell));
+                    // Manager exports both spellings. Keep the alias local to sales;
+                    // source headers/bytes and the output contract remain unchanged.
+                    if (salesAmountAlias && key == "VALORBRUTO") key = "VALORBRUT";
+                    if (!columns.TryAdd(key, cell.ColumnIndex) && salesAmountAlias && key == "VALORBRUT")
+                        duplicateAmount = true;
+                }
+                if (headers.All(h => columns.ContainsKey(SalesReportEngine.Normalize(h))))
+                {
+                    if (duplicateAmount)
+                        throw new ReportValidationException("El informe de ventas tiene varias columnas de valor bruto (VALOR_BRUT o VALOR_BRUTO). Conserva una sola columna para el importe.");
+                    return (sheet, rowIndex, columns);
+                }
             }
         }
         throw new ReportValidationException("No se encontraron las columnas esperadas: " + string.Join(", ", headers) + ".");
@@ -87,7 +83,7 @@ public static class ReportExcel
     public static ReportSourceWarningEvidence ReadOmittedSalesRows(byte[] bytes, string fileName)
     {
         using var workbook = Open(bytes);
-        var (sheet, header, columns) = Find(workbook, SalesHeaders);
+        var (sheet, header, columns) = Find(workbook, SalesHeaders, salesAmountAlias: true);
         if (sheet.LastRowNum > 25000) throw new ReportValidationException("El archivo supera 25.000 filas. Divide la carga.");
         var rows = new List<ReportSourceRowEvidence>();
         for (var index = header + 1; index <= sheet.LastRowNum; index++)
@@ -102,7 +98,9 @@ public static class ReportExcel
     public static SalesReportData ReadSales(byte[] bytes, Guid sourceId, string fileName, string hash, bool preparationMode = false)
     {
         using var workbook = Open(bytes);
-        var (sheet, header, columns) = Find(workbook, SalesHeaders);
+        var final = ReadFinalWorkbook(workbook, sourceId, fileName, hash);
+        if (final is not null) return final;
+        var (sheet, header, columns) = Find(workbook, SalesHeaders, salesAmountAlias: true);
         if (sheet.LastRowNum > 25000) throw new ReportValidationException("El archivo supera 25.000 filas. Divide la carga.");
         var result = new SalesReportData { CurrentSourceId = sourceId, SourceFile = fileName, Sha256 = hash };
         var ignored = 0;
@@ -165,18 +163,32 @@ public static class ReportExcel
     public static (int Row, OpRecordData Data)[] ReadOps(byte[] bytes, bool allowIncomplete = false)
     {
         using var workbook = Open(bytes);
-        var (sheet, header, columns) = Find(workbook, OpHeaders);
-        // F/G are the agreed historical reference, regardless of names used conversationally.
-        if (allowIncomplete && (columns[SalesReportEngine.Normalize("OP")] != 0 || columns[SalesReportEngine.Normalize("CLIENTE")] != 5 ||
-            columns[SalesReportEngine.Normalize("REFERENCIA")] != 6))
-            throw new ReportValidationException("La plantilla del Informe de OPs debe conservar OP en A, CLIENTE en F y REFERENCIA en G.");
-        if (sheet.LastRowNum > 25000) throw new ReportValidationException("El registro supera 25.000 filas.");
-        var records = new List<(int, OpRecordData)>();
-        for (var i = header + 1; i <= sheet.LastRowNum; i++)
+        // The supplied compact historical workbook omits OC, TIPO and F. ENTREGA.
+        // Map its named columns into the same 21-field contract; never shift data
+        // or substitute PRODUCTO for the CLIENTE/REFERENCIA reference pair.
+        string[] optionalHeaders = ["OC", "TIPO", "F. ENTREGA"];
+        var requiredHeaders = allowIncomplete ? OpHeaders.Except(optionalHeaders).ToArray() : OpHeaders;
+        var (sheet, header, columns) = Find(workbook, requiredHeaders);
+        if (allowIncomplete)
         {
-            var row = sheet.GetRow(i); if (row is null) continue;
-            var cells = OpHeaders.Select(h => Text(row.GetCell(columns[SalesReportEngine.Normalize(h)]))).ToArray();
+            var knownHeaders = OpHeaders.Select(SalesReportEngine.Normalize).ToHashSet();
+            var duplicate = sheet.GetRow(header).Cells.GroupBy(c => SalesReportEngine.Normalize(Text(c)))
+                .FirstOrDefault(g => knownHeaders.Contains(g.Key) && g.Count() > 1);
+            if (duplicate is not null)
+                throw new ReportValidationException("El Informe de OPs tiene un encabezado repetido: " + Text(duplicate.First()) + ". Conserva una sola columna para cada campo.");
+            var clientColumn = columns.ContainsKey(SalesReportEngine.Normalize("OC")) ? 5 : 4;
+            if (columns[SalesReportEngine.Normalize("OP")] != 0 || columns[SalesReportEngine.Normalize("CLIENTE")] != clientColumn ||
+                columns[SalesReportEngine.Normalize("REFERENCIA")] != clientColumn + 1)
+                throw new ReportValidationException("La plantilla del Informe de OPs debe conservar OP en A y CLIENTE/REFERENCIA en F/G (o E/F si no incluye OC).");
+        }
+        var records = new List<(int, OpRecordData)>();
+        foreach (IRow row in sheet)
+        {
+            var i = row.RowNum; if (i <= header) continue;
+            var cells = OpHeaders.Select(h => columns.TryGetValue(SalesReportEngine.Normalize(h), out var column)
+                ? Text(row.GetCell(column)) : "").ToArray();
             if (string.IsNullOrWhiteSpace(cells[0])) continue;
+            if (records.Count >= 25000) throw new ReportValidationException("El registro supera 25.000 OP con datos.");
             if (cells[0].Length > 100) throw new ReportValidationException($"Revisa OP en la fila {i + 1}; supera 100 caracteres.");
             if (!allowIncomplete && (cells[5].Length > 500 || cells[9].Length > 500))
                 throw new ReportValidationException($"Revisa CLIENTE o PRODUCTO en la fila {i + 1}.");
@@ -215,13 +227,16 @@ public static class ReportExcel
             ?? throw new ReportValidationException("La plantilla de ventas no está disponible.", 503);
         using var templateBuffer = new MemoryStream(); template.CopyTo(templateBuffer);
         templateBuffer.Position = 0;
-        Dictionary<string, byte[]> nativeCharts;
-        using (var archive = new System.IO.Compression.ZipArchive(templateBuffer, System.IO.Compression.ZipArchiveMode.Read, leaveOpen: true))
-            nativeCharts = archive.Entries.Where(e => e.FullName.StartsWith("xl/charts/", StringComparison.Ordinal))
-                .ToDictionary(e => e.FullName, e => { using var data = new MemoryStream(); using var content = e.Open(); content.CopyTo(data); return data.ToArray(); });
-        templateBuffer.Position = 0;
         using var book = new XSSFWorkbook(templateBuffer);
-        var sheet = book.GetSheetAt(0);
+        var sheet = Enumerable.Range(0, book.NumberOfSheets).Select(book.GetSheetAt)
+            .SingleOrDefault(s => s.SheetName.Trim().Equals("VENTAS", StringComparison.OrdinalIgnoreCase))
+            ?? throw new ReportValidationException("La plantilla no contiene la hoja VENTAS.", 503);
+        // Export only the requested worksheet. CUMPLIMIENTO and its native chart
+        // are outside this report and must not be serialized or evaluated.
+        for (var index = book.NumberOfSheets - 1; index >= 0; index--)
+            if (book.GetSheetAt(index) != sheet) book.RemoveSheetAt(index);
+        book.SetActiveSheet(0);
+        book.SetSelectedTab(0);
         if (draft)
         {
             // A1 is a title, outside the B3:K sales header and data ranges. No
@@ -240,7 +255,7 @@ public static class ReportExcel
             sheet.Header.Center = "BORRADOR - PENDIENTE DE APROBACIÓN";
         }
         var styles = Enumerable.Range(1, 10).Select(i => sheet.GetRow(3)?.GetCell(i)?.CellStyle).ToArray();
-        // The bundled template contains no sales. Keep only its agreed layout and fulfillment formulas.
+        // The bundled template contains no sales. Keep only its agreed VENTAS layout.
         for (var i = sheet.LastRowNum; i >= 3; i--) if (sheet.GetRow(i) is { } row) sheet.RemoveRow(row);
         var dateStyle = book.CreateCellStyle();
         if (styles[3] is { } originalDateStyle) dateStyle.CloneStyleFrom(originalDateStyle);
@@ -251,6 +266,20 @@ public static class ReportExcel
         var detailStyle = book.CreateCellStyle();
         if (styles[7] is { } originalDetailStyle) detailStyle.CloneStyleFrom(originalDetailStyle);
         detailStyle.WrapText = true;
+        var remissionStyles = new Dictionary<short, ICellStyle>();
+        ICellStyle RemissionStyle(ICellStyle original)
+        {
+            if (remissionStyles.TryGetValue(original.Index, out var cached)) return cached;
+            var style = book.CreateCellStyle(); style.CloneStyleFrom(original);
+            var sourceFont = book.GetFontAt(original.FontIndex);
+            var font = book.CreateFont();
+            font.FontName = sourceFont.FontName; font.FontHeight = sourceFont.FontHeight;
+            font.IsBold = sourceFont.IsBold; font.IsItalic = sourceFont.IsItalic;
+            font.Underline = sourceFont.Underline; font.IsStrikeout = sourceFont.IsStrikeout;
+            font.TypeOffset = sourceFont.TypeOffset; font.Charset = sourceFont.Charset;
+            font.Color = IndexedColors.Red.Index; style.SetFont(font);
+            remissionStyles.Add(original.Index, style); return style;
+        }
         for (var i = 0; i < groups.Length; i++)
         {
             var group = groups[i]; var row = sheet.CreateRow(i + 3);
@@ -265,6 +294,8 @@ public static class ReportExcel
             else throw new ReportValidationException("La FECHA de una fila no es válida para descargar.");
             row.GetCell(4).CellStyle = dateStyle;
             row.GetCell(8).CellStyle = detailStyle;
+            if (group.IsRemission)
+                foreach (var cell in row.Cells) cell.CellStyle = RemissionStyle(cell.CellStyle);
             row.HeightInPoints = Math.Min(180, Math.Max(30, group.Details.Length * 18));
         }
         var last = groups.Length + 3;
@@ -274,28 +305,83 @@ public static class ReportExcel
             : missingAmounts ? $"IF(COUNT(H4:H{last})<{groups.Length},\"\",{subtotal})" : subtotal);
         sheet.CreateFreezePane(2, 3);
         sheet.SetAutoFilter(new NPOI.SS.Util.CellRangeAddress(2, last - 1, 1, 10));
-        var fulfillment = book.GetSheet("CUMPLIMIENTO");
-        if (fulfillment is not null)
-            foreach (IRow row in fulfillment)
-                foreach (var cell in row.Cells.Where(c => c.CellType == CellType.Formula))
-                {
-                    var formula = System.Text.RegularExpressions.Regex.Replace(cell.CellFormula,
-                        @"(\$?[HJK]\$?4):(\$?[HJK]\$?)861", m => m.Groups[1].Value + ":" + m.Groups[2].Value + last);
-                    if (incompleteTotals || missingAmounts) formula = $"IF('VENTAS '!$H$2=\"\",\"\",{formula})";
-                    cell.SetCellFormula(formula);
-                }
+        book.SetPrintArea(0, 1, 10, 1, last - 1);
         try { book.GetCreationHelper().CreateFormulaEvaluator().EvaluateAll(); }
         catch { throw new ReportValidationException("No se pudieron comprobar las fórmulas de la plantilla. El borrador está guardado; revisa la configuración.", 422); }
         book.SetForceFormulaRecalculation(true);
         using var stream = new MemoryStream(); book.Write(stream, true);
-        // The chart references fixed CUMPLIMIENTO cells. Preserve its sanitized
-        // native XML instead of NPOI's incompatible chart serialization.
-        using (var archive = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Update, leaveOpen: true))
-            foreach (var (name, content) in nativeCharts)
-            {
-                archive.GetEntry(name)?.Delete();
-                using var restored = archive.CreateEntry(name).Open(); restored.Write(content);
-            }
+        RemoveUnreferencedParts(stream);
         return stream.ToArray();
+    }
+
+    // NPOI removes the worksheet relationship but can retain orphaned chart and
+    // worksheet parts. Keep the graph reachable from package relationships so
+    // the ignored sheet does not survive invisibly inside the downloaded file.
+    private static void RemoveUnreferencedParts(MemoryStream stream)
+    {
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Update, leaveOpen: true);
+        var retained = new HashSet<string>(StringComparer.Ordinal) { "[Content_Types].xml" };
+        var pending = new Queue<string>(); pending.Enqueue("");
+        while (pending.TryDequeue(out var owner))
+        {
+            var slash = owner.LastIndexOf('/');
+            var relationshipName = owner.Length == 0 ? "_rels/.rels"
+                : owner[..(slash + 1)] + "_rels/" + owner[(slash + 1)..] + ".rels";
+            var relationships = archive.GetEntry(relationshipName);
+            if (relationships is null) continue;
+            retained.Add(relationshipName);
+            XDocument document;
+            using (var content = relationships.Open()) document = XDocument.Load(content);
+            foreach (var relationship in document.Root!.Elements())
+            {
+                if ((string?)relationship.Attribute("TargetMode") == "External") continue;
+                var target = (string?)relationship.Attribute("Target");
+                if (string.IsNullOrEmpty(target)) continue;
+                var resolved = Uri.UnescapeDataString(new Uri(new Uri("https://ooxml.invalid/" + owner), target).AbsolutePath.TrimStart('/'));
+                if (archive.GetEntry(resolved) is null)
+                    throw new ReportValidationException("No fue posible comprobar la estructura de la plantilla de ventas.", 503);
+                if (retained.Add(resolved)) pending.Enqueue(resolved);
+            }
+        }
+        XDocument types;
+        var typesEntry = archive.GetEntry("[Content_Types].xml")!;
+        using (var content = typesEntry.Open()) types = XDocument.Load(content);
+        foreach (var entry in archive.Entries.Where(e => !retained.Contains(e.FullName)).ToArray()) entry.Delete();
+        foreach (var entry in types.Root!.Elements().Where(e => e.Name.LocalName == "Override"
+            && !retained.Contains(Uri.UnescapeDataString(((string?)e.Attribute("PartName") ?? "").TrimStart('/')))).ToArray()) entry.Remove();
+        // Shared strings also belong to the whole source workbook. Discard
+        // labels used only by the ignored sheet, retaining the actual VENTAS
+        // headers and portal values and remapping their cell indexes.
+        var shared = archive.GetEntry("xl/sharedStrings.xml");
+        if (shared is not null)
+        {
+            XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            XDocument strings;
+            using (var content = shared.Open()) strings = XDocument.Load(content);
+            var worksheets = archive.Entries.Where(e => e.FullName.StartsWith("xl/worksheets/", StringComparison.Ordinal)
+                && e.FullName.EndsWith(".xml", StringComparison.Ordinal)).Select(e =>
+                { using var content = e.Open(); return (e.FullName, Xml: XDocument.Load(content)); }).ToArray();
+            var references = worksheets.SelectMany(s => s.Xml.Descendants(ns + "c"))
+                .Where(c => (string?)c.Attribute("t") == "s").Select(c => c.Element(ns + "v")!).ToArray();
+            var used = references.Select(v => int.Parse(v.Value, CultureInfo.InvariantCulture)).Distinct().Order().ToArray();
+            var indexes = used.Select((value, index) => (value, index)).ToDictionary(p => p.value, p => p.index);
+            var items = strings.Root!.Elements(ns + "si").ToArray();
+            strings.Root.RemoveNodes();
+            foreach (var index in used) strings.Root.Add(items[index]);
+            strings.Root.SetAttributeValue("count", references.Length); strings.Root.SetAttributeValue("uniqueCount", used.Length);
+            foreach (var cell in references) cell.Value = indexes[int.Parse(cell.Value, CultureInfo.InvariantCulture)].ToString(CultureInfo.InvariantCulture);
+            foreach (var sheet in worksheets) ReplaceXml(archive, sheet.FullName, sheet.Xml);
+            ReplaceXml(archive, shared.FullName, strings);
+        }
+        typesEntry.Delete();
+        using var output = archive.CreateEntry("[Content_Types].xml").Open();
+        types.Save(output, SaveOptions.DisableFormatting);
+    }
+
+    private static void ReplaceXml(ZipArchive archive, string name, XDocument document)
+    {
+        archive.GetEntry(name)?.Delete();
+        using var output = archive.CreateEntry(name).Open();
+        document.Save(output, SaveOptions.DisableFormatting);
     }
 }

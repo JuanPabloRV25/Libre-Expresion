@@ -1,19 +1,44 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute, onBeforeRouteLeave } from 'vue-router'
-import { Download, Save, Search, ArrowLeft, ArrowRight, FileSpreadsheet, ClipboardList, CircleCheck, CircleAlert } from '@lucide/vue'
+import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import { Save, Search, ArrowLeft, ArrowRight, FileSpreadsheet, ClipboardList, CircleCheck, CircleAlert, Pencil, Plus } from '@lucide/vue'
 import AppLayout from '../../../layouts/AppLayout.vue'
 import PageHeader from '../../../components/PageHeader.vue'
 import { useAuthStore } from '../../../stores/auth'
-import { reportService, money, inputMoney } from './reportService'
+import { reportService, money } from './reportService'
+import NumericInput from '../../../components/NumericInput.vue'
+import { formatNumber, reportNumericValidity } from '../../../utils/numberFormat'
 import ReportPagination from './ReportPagination.vue'
 import ReportRecordEditor from './ReportRecordEditor.vue'
+import ReportResultTable from './ReportResultTable.vue'
+import ReportSourceIdentity from './ReportSourceIdentity.vue'
+import ReportRemissionEditor from './ReportRemissionEditor.vue'
+import ReportRowEditor from './ReportRowEditor.vue'
+import { preparedReportTotal } from './preparedReport'
 import type { GroupEdit, OpRecord, ReplacementPreview, SalesDetail, SalesGroup, SalesReport } from './types'
+import { isJobAbort, useReportJob } from './useReportJob'
+import { downloadReportJobResult } from './reportJobsService'
+import ReportJobStatus from './ReportJobStatus.vue'
+import TrashManager from './TrashManager.vue'
 import './reports.css'
-const auth = useAuthStore(); const route = useRoute()
+import './workspace.css'
+const props = withDefaults(defineProps<{ mode?: 'sales' | 'monthly' }>(), { mode: 'sales' })
+const auth = useAuthStore(); const route = useRoute(); const router = useRouter()
+const monthly = computed(() => props.mode === 'monthly')
+const listRoute = computed(() => `/commercial/reports/${monthly.value ? 'monthly' : 'sales'}`)
 const report = ref<SalesReport | null>(null); const ops = ref<OpRecord[]>([])
-const busy = ref(false); const loading = ref(true); const dirty = ref(false); const error = ref(''); const message = ref('')
-const step = ref(2); const search = ref(''); const filter = ref('all'); const page = ref(1)
+const trash = ref<InstanceType<typeof TrashManager> | null>(null), trashRows = ref<SalesGroup[]>([])
+function trashTarget(row: SalesGroup) { return { id: row.key, version: report.value!.version, label: `${row.number} · OP ${row.op} · ${row.client}` } }
+function trashChanged(value: SalesReport | null) { if (value) { setReport(value); facturaDirty.value = false; invoiceTableEpoch.value++; message.value = 'Informe actualizado.' } }
+const exportTasks = useReportJob(`sales-export:${String(route.params.id)}`), { job: exportJob, working: exportWorking } = exportTasks
+const showRemission = ref(false), remissionDirty = ref(false), remissionWorking = ref(false), remissionRow = ref<SalesGroup | null>(null)
+const savingBusy = ref(false); const busy = computed(() => savingBusy.value || exportTasks.busy.value || remissionWorking.value); const loading = ref(true); const dirty = ref(false); const error = ref(''); const message = ref('')
+const facturaDirty = ref(false); const savingFactura = ref(''); const invoiceTableEpoch = ref(0)
+const editingEnabled = ref(false)
+const hasUnsaved = computed(() => dirty.value || facturaDirty.value || remissionDirty.value)
+const monthlyTotal = computed(() => preparedReportTotal(report.value?.groups ?? [], []))
+const monthlyTotalDisplay = computed(() => monthlyTotal.value === null ? 'Sin determinar' : formatNumber(monthlyTotal.value, { maximumFractionDigits: 2 }))
+const search = ref(''); const filter = ref('all'); const page = ref(1)
 const pageSize = 5
 const reviewTab = ref<'records' | 'amounts'>('records'); const reviewTabs = ref<HTMLElement | null>(null)
 const amountSearch = ref(''); const amountFilter = ref('all'); const amountPage = ref(1)
@@ -27,9 +52,7 @@ const resultPage = ref(1)
 const continuationIds = ref<string[]>([])
 const replacement = ref<ReplacementPreview | null>(null); const replacementFile = ref<File | null>(null)
 const restoreTo = ref('')
-const downloadTab = ref<'records' | 'amounts'>('records'); const downloadSearch = ref(''); const downloadPage = ref(1)
-const downloadOverview = ref<HTMLElement | null>(null); const downloadFailure = ref(false)
-const canEdit = computed(() => auth.hasPermission('commercial.reports.edit'))
+const canEdit = computed(() => auth.hasPermission('commercial.reports.edit') && (report.value ? report.value.canEdit !== false : !auth.hasPermission('commercial.reports.view_all') || auth.hasPermission('commercial.reports.edit_all')))
 const canDownload = computed(() => auth.hasPermission('commercial.reports.export'))
 const needsReview = (g: SalesGroup) => g.issues.length > 0
 const filtered = computed(() => (report.value?.groups ?? []).filter(g =>
@@ -55,76 +78,27 @@ const amountDocuments = computed(() => (report.value?.data.documents ?? []).filt
 const amountPages = computed(() => Math.max(1, Math.ceil(amountDocuments.value.length / pageSize)))
 const visibleAmounts = computed(() => amountDocuments.value.slice((amountPage.value - 1) * pageSize, amountPage.value * pageSize))
 const activeAmount = computed(() => report.value?.data.documents.find(d => d.id === amountId.value && controlsById.value.has(d.id)) ?? null)
-const pendingGroups = computed(() => report.value?.groups.filter(needsReview) ?? [])
-const includedDetails = computed(() => report.value?.data.details.filter(d => !d.excluded).length ?? 0)
-const pendingTotal = computed(() => pendingGroups.value.length + unresolvedControls.value.length)
-const downloadReady = computed(() => !!report.value?.canExportDraft && !dirty.value)
-const downloadState = computed(() => {
-  if (dirty.value) return 'dirty'
-  if (downloadFailure.value) return 'failed'
-  if (!report.value?.groups.length) return 'empty'
-  if (pendingTotal.value) return 'pending'
-  return downloadReady.value ? 'ready' : 'blocked'
-})
-const downloadTitle = computed(() => ({ dirty: 'Guarda los cambios antes de descargar', failed: 'No se pudo descargar el Excel',
-  empty: 'No hay registros para descargar', pending: 'Borrador con pendientes', ready: 'Borrador disponible',
-  blocked: 'Falta completar la revisión' })[downloadState.value])
-const downloadDescription = computed(() => ({
-  dirty: 'Guarda los cambios para actualizar la revisión y comprobar si el Excel está listo.',
-  failed: 'Revisa el mensaje de error antes de intentarlo de nuevo. Puedes recargar el reporte si su información cambió.',
-  empty: 'El reporte necesita al menos un registro incluido. Vuelve a revisar los datos y las exclusiones.',
-  pending: 'Puedes descargar una copia BORRADOR de esta versión anterior. Los pendientes se conservan.',
-  ready: 'Esta preparación anterior se puede descargar como BORRADOR. No tiene una aprobación del nuevo flujo.',
-  blocked: 'La revisión guardada aún no permite descargar este Excel. Revisa los datos y los motivos de los detalles excluidos.'
-})[downloadState.value])
-type DownloadPending = { key: string; number: string; client: string; description: string; issues: string[]; group?: SalesGroup; controlId?: string }
-const downloadItems = computed<DownloadPending[]>(() => downloadTab.value === 'records'
-  ? pendingGroups.value.map(g => ({ key: g.key, number: g.number, client: g.client,
-    description: `${g.op ? 'OP ' + g.op : 'OP por confirmar'} · ${g.product || g.line || 'Producto por confirmar'}`, issues: g.issues, group: g }))
-  : unresolvedControls.value.map(c => ({ key: c.id, number: c.number, client: c.client,
-    description: c.expected === null ? 'Total por confirmar' : `Confirmado: ${money(c.expected)} · Distribuido: ${money(c.distributed)}`,
-    issues: c.expected === null ? ['Falta confirmar el total de este registro.']
-      : ['El total confirmado no coincide con el importe distribuido.', ...(c.difference === null ? [] : [`Diferencia: ${money(c.difference)}`])], controlId: c.id })))
-const filteredDownloadItems = computed(() => downloadItems.value.filter(item =>
-  `${item.number} ${item.client} ${item.description} ${item.issues.join(' ')}`.toLowerCase().includes(downloadSearch.value.toLowerCase())))
-const downloadPages = computed(() => Math.max(1, Math.ceil(filteredDownloadItems.value.length / pageSize)))
-const visibleDownloadItems = computed(() => filteredDownloadItems.value.slice((downloadPage.value - 1) * pageSize, downloadPage.value * pageSize))
 watch(pages, count => { page.value = Math.min(page.value, count) })
 watch(amountPages, count => { amountPage.value = Math.min(amountPage.value, count) })
 watch(page, () => { editingKey.value = null })
 watch(amountPage, () => { amountId.value = null })
 watch([search, filter], () => { page.value = 1; editingKey.value = null })
 watch([amountSearch, amountFilter], () => { amountPage.value = 1; amountId.value = null })
-watch([downloadSearch, downloadTab], () => { downloadPage.value = 1 })
-watch(downloadPages, count => { downloadPage.value = Math.min(downloadPage.value, count) })
-function changed() { dirty.value = true; message.value = ''; downloadFailure.value = false }
+function changed() { dirty.value = true; message.value = '' }
 function setReport(value: SalesReport) {
   report.value = value; savedStructure.value = Object.fromEntries(value.data.details.map(detail => [detail.id, structure(detail)]))
-  dirty.value = false; codeChoices.value = {}; editingKey.value = null; amountId.value = null; downloadFailure.value = false
+  dirty.value = false; codeChoices.value = {}; editingKey.value = null; amountId.value = null
   resultKeys.value = []; resultExcluded.value = false; resultPage.value = 1; continuationIds.value = []
 }
+function remissionSaved(value: SalesReport) {
+  setReport(value); showRemission.value = false; remissionRow.value = null; remissionDirty.value = false
+  message.value = 'Remisión guardada. La tabla y el total incluyen los datos guardados.'
+}
 async function showDownload() {
-  if (!pendingGroups.value.length && unresolvedControls.value.length) downloadTab.value = 'amounts'
-  step.value = 3
-  await nextTick(); downloadOverview.value?.focus(); downloadOverview.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  if (report.value) await router.push(`/commercial/reports/monthly/${report.value.id}`)
 }
 async function backToReview() {
-  step.value = 2
   await nextTick(); reviewTabs.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-}
-async function reviewDownloadPending(item: DownloadPending) {
-  step.value = 2
-  if (item.group) {
-    reviewTab.value = 'records'; search.value = ''; filter.value = 'all'
-    await nextTick()
-    page.value = Math.floor(Math.max(0, filtered.value.findIndex(g => g.key === item.key)) / pageSize) + 1
-    await nextTick(); await open(item.group)
-  } else if (item.controlId) {
-    reviewTab.value = 'amounts'; amountSearch.value = ''; amountFilter.value = 'all'
-    await nextTick()
-    amountPage.value = Math.floor(Math.max(0, amountDocuments.value.findIndex(d => d.id === item.controlId)) / pageSize) + 1
-    await nextTick(); await openAmount(item.controlId)
-  }
 }
 async function selectReviewTab(tab: 'records' | 'amounts') {
   reviewTab.value = tab
@@ -136,19 +110,21 @@ async function openAmount(id: string) {
 }
 async function load() {
   loading.value = true; error.value = ''
-  try { const [data, records] = await Promise.all([reportService.get(String(route.params.id)), reportService.ops()]); setReport(data); ops.value = records }
+  try { const data = await reportService.workspace(String(route.params.id)); setReport(data); ops.value = []; facturaDirty.value = false; invoiceTableEpoch.value++ }
   catch (e) { error.value = e instanceof Error ? e.message : 'No fue posible abrir el reporte.' }
   finally { loading.value = false }
 }
 async function open(group: SalesGroup, task?: 'op' | 'excel') {
+  if (group.isRemission) { remissionRow.value = group; return }
   if (!resultKeys.value.includes(group.key)) { resultKeys.value = []; continuationIds.value = [] }
   editingKey.value = group.key; editorTask.value = task; editorEpoch.value++; resultExcluded.value = false
   if (report.value && canEdit.value && !report.value.data.edits.some(e => e.key === group.key))
     report.value.data.edits.push({ key: group.key, factura: group.factura, amount: group.amount, client: null, line: null, seller: null, reason: '' })
   await nextTick(); panel.value?.focus(); panel.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
-function selectOp(detail: SalesDetail) {
-  const op = ops.value.find(o => o.id === detail.selectedOpId)
+function selectOp(detail: SalesDetail, selected?: OpRecord) {
+  const op = selected ?? ops.value.find(o => o.id === detail.selectedOpId)
+  if (op && !ops.value.some(value => value.id === op.id)) ops.value.push(op)
   if (op) { detail.selectedOpNumber = op.number; detail.selectedProduct = op.product }
   else { detail.selectedOpNumber = ''; detail.selectedProduct = '' }
   detail.usePortalCode = false; codeChoices.value[detail.id] = false; detail.reviewed = false
@@ -182,11 +158,12 @@ async function continueReview() {
   if (group) await revealGroup(group)
 }
 async function save(context: 'editor' | 'header' | 'other' = 'other') {
-  if (!report.value) return
-  const keepEditor = context === 'editor' || context === 'header' && step.value === 2 && reviewTab.value === 'records'
+  if (!reportNumericValidity()) return
+  if (!report.value || busy.value || facturaDirty.value) return
+  const keepEditor = context === 'editor' || context === 'header' && reviewTab.value === 'records'
   const detailIds = keepEditor ? new Set(active.value?.detailIds ?? []) : new Set<string>()
   const contextIds = new Set(keepEditor && continuationIds.value.length ? continuationIds.value : detailIds)
-  busy.value = true; error.value = ''
+  savingBusy.value = true; error.value = ''
   try {
     const value = await reportService.save(report.value, codeChoices.value)
     const results = value.groups.filter(group => group.detailIds.some(id => detailIds.has(id)))
@@ -200,7 +177,24 @@ async function save(context: 'editor' | 'header' | 'other' = 'other') {
     }
   }
   catch (e) { error.value = e instanceof Error ? e.message : 'No se guardaron los cambios. Siguen disponibles en pantalla.' }
-  finally { busy.value = false }
+  finally { savingBusy.value = false }
+}
+async function saveFactura(value: { key: string; factura: string }) {
+  if (!report.value || !canEdit.value || busy.value || dirty.value) return
+  const group = report.value.groups.find(item => item.key === value.key)
+  if (!group) return
+  // Legacy reports retain their original save contract and grouping logic.
+  const request: SalesReport = JSON.parse(JSON.stringify(report.value))
+  const existing = request.data.edits.find(item => item.key === value.key)
+  if (existing) existing.factura = value.factura
+  else request.data.edits.push({ key: value.key, factura: value.factura, amount: group.amount,
+    client: null, line: null, seller: null, reason: '' })
+  savingBusy.value = true; savingFactura.value = value.key; error.value = ''
+  try {
+    setReport(group.isRemission ? await reportService.savePrepared(report.value, [value]) : await reportService.save(request, codeChoices.value))
+    message.value = 'FACTURA guardada. El informe y la descarga reflejan esta versión.'
+  } catch (e) { error.value = e instanceof Error ? e.message : 'No se pudo guardar FACTURA. El texto sigue disponible.' }
+  finally { savingBusy.value = false; savingFactura.value = '' }
 }
 function undoGroup() {
   if (!report.value || !active.value) return
@@ -220,48 +214,80 @@ async function previewSource(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0]; (event.target as HTMLInputElement).value = ''
   if (!file || !report.value) return
   if (dirty.value) { error.value = 'Guarda tus cambios antes de actualizar el archivo.'; return }
-  busy.value = true; error.value = ''
+  savingBusy.value = true; error.value = ''
   try {
     replacement.value = await reportService.replace(report.value, file, false); replacementFile.value = file
     if (replacement.value.identical) { message.value = 'Es el mismo archivo. No se duplicaron ventas ni se cambiaron tus ajustes.'; replacement.value = null }
   } catch (e) { error.value = e instanceof Error ? e.message : 'No fue posible revisar el nuevo archivo.' }
-  finally { busy.value = false }
+  finally { savingBusy.value = false }
 }
 async function confirmSource() {
   if (!report.value || !replacementFile.value) return
-  busy.value = true; error.value = ''
+  savingBusy.value = true; error.value = ''
   try { setReport((await reportService.replace(report.value, replacementFile.value, true)).preview); replacement.value = null; replacementFile.value = null; message.value = 'Fuente actualizada. Revisa los registros y ajustes que necesiten reconfirmación.' }
   catch (e) { error.value = e instanceof Error ? e.message : 'No se cambió la fuente del reporte.' }
-  finally { busy.value = false }
+  finally { savingBusy.value = false }
 }
 async function download() {
-  if (!report.value || busy.value || dirty.value || !report.value.canExportDraft || !canDownload.value) return
-  busy.value = true; error.value = ''; message.value = ''; downloadFailure.value = false
+  if (!report.value || busy.value || hasUnsaved.value || !report.value.canExportDraft || !canDownload.value) return
+  savingBusy.value = true; error.value = ''; message.value = ''
   try {
-    const blob = await reportService.exportDraft(report.value); const url = URL.createObjectURL(blob)
-    const link = document.createElement('a'); link.href = url; link.download = 'BORRADOR-VENTAS-MES.xlsx'; document.body.append(link); link.click(); link.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 10000)
-    message.value = `Borrador descargado de la versión guardada ${report.value.version}.`
-  } catch (e) { downloadFailure.value = true; error.value = e instanceof Error ? e.message : 'No fue posible generar el Excel.' }
-  finally { busy.value = false }
+    const result = await exportTasks.runExport('sales-export-draft', report.value.id, report.value.version)
+    if (result?.status === 'Completed') await downloadCompleted()
+  } catch (e) { if (!isJobAbort(e)) error.value = e instanceof Error ? e.message : 'No fue posible generar el Excel.' }
+  finally { savingBusy.value = false }
 }
-function protect(event: BeforeUnloadEvent) { if (dirty.value) { event.preventDefault(); event.returnValue = '' } }
-function reloadSaved() { if (!dirty.value || window.confirm('¿Recargar la versión guardada y descartar los cambios de esta pantalla?')) void load() }
-onBeforeRouteLeave(() => !dirty.value || window.confirm('Hay cambios sin guardar. ¿Quieres salir y conservar solamente la versión guardada?'))
-onMounted(() => { void load(); window.addEventListener('beforeunload', protect) })
+async function downloadCompleted() {
+  if (exportJob.value?.status !== 'Completed') return
+  await downloadReportJobResult(exportJob.value, 'BORRADOR-VENTAS-MES.xlsx')
+  message.value = 'Borrador descargado de la versión guardada.'
+}
+async function resumeExport() {
+  try { const result = await exportTasks.resume(); if (result?.status === 'Completed') await downloadCompleted() }
+  catch (e) { if (!isJobAbort(e)) error.value = e instanceof Error ? e.message : 'No fue posible consultar la descarga.' }
+}
+async function cancelExport() { try { await exportTasks.cancel() } catch (e) { error.value = e instanceof Error ? e.message : 'No fue posible cancelar.' } }
+async function retryDownload() { try { await downloadCompleted() } catch (e) { error.value = e instanceof Error ? e.message : 'No fue posible descargar el resultado.' } }
+function protect(event: BeforeUnloadEvent) { if (hasUnsaved.value) { event.preventDefault(); event.returnValue = '' } }
+function reloadSaved() { if (!hasUnsaved.value || window.confirm('¿Recargar la versión guardada y descartar los cambios de esta pantalla?')) void load() }
+function allowNavigation() { return !hasUnsaved.value || window.confirm('Hay cambios sin guardar. ¿Quieres salir y conservar solamente la versión guardada?') }
+onBeforeRouteLeave(allowNavigation)
+onBeforeRouteUpdate(allowNavigation)
+onMounted(() => { void load(); if (canDownload.value) void resumeExport(); window.addEventListener('beforeunload', protect) })
 onUnmounted(() => window.removeEventListener('beforeunload', protect))
 </script>
 <template>
   <AppLayout>
-    <PageHeader eyebrow="COMERCIAL · REPORTES" title="Reporte de ventas" description="Confirma las OP, completa los datos manuales y conserva todos los detalles.">
-      <RouterLink class="button" to="/commercial/reports/monthly"><ArrowLeft :size="17" /> Informe Mensual</RouterLink>
-      <button v-if="canEdit" class="button primary" :disabled="busy || loading || !dirty" @click="save('header')"><Save :size="17" />{{ busy ? 'Procesando…' : 'Guardar reporte' }}</button>
+    <PageHeader eyebrow="COMERCIAL · REPORTES" :title="monthly ? 'Informe mensual' : 'Reporte de ventas'" :description="monthly ? 'Consulta el informe completo preparado con el reporte de ventas.' : 'Confirma las OP, completa los datos manuales y conserva todos los detalles.'">
+      <RouterLink class="button" :to="listRoute"><ArrowLeft :size="17" />{{ monthly ? 'Informes mensuales' : 'Reportes de ventas' }}</RouterLink>
+      <button v-if="canEdit" class="button primary" :disabled="busy || loading || !dirty || facturaDirty" @click="save('header')"><Save :size="17" />{{ busy ? 'Procesando…' : 'Guardar reporte' }}</button>
     </PageHeader>
-    <p v-if="error && (step !== 3 || !report)" class="form-error" role="alert">{{ error }} <button v-if="report" class="button small" @click="reloadSaved">Recargar versión guardada</button></p>
-    <p v-if="message && step !== 3" class="reports-success" role="status">{{ message }}</p>
+    <p v-if="error" class="form-error" role="alert">{{ error }} <button v-if="report" class="button small" @click="reloadSaved">Recargar versión guardada</button></p>
+    <p v-if="message" class="reports-success" role="status">{{ message }}</p>
+    <ReportJobStatus :job="exportJob" :working="exportWorking" @resume="resumeExport" @cancel="cancelExport" @download="retryDownload" />
     <p v-if="loading" role="status">Cargando reporte…</p>
     <template v-if="report && !loading">
-      <ol class="reports-steps" aria-label="Pasos del reporte"><li><b>1</b> Datos preparados</li><li :aria-current="step === 2 ? 'step' : undefined"><button @click="backToReview"><b>2</b> Revisar reporte</button></li><li :aria-current="step === 3 ? 'step' : undefined"><button @click="showDownload"><b>3</b> Descargar Excel</button></li></ol>
+      <div v-if="monthly" class="rw-workspace">
+        <section class="rw-result-surface rw-legacy-monthly" aria-labelledby="rw-legacy-result-title">
+          <header class="rw-result-heading"><div class="rw-result-identity"><div><h2 id="rw-legacy-result-title">INFORME DE VENTAS MENSUAL</h2><ReportSourceIdentity :source-file="report.data.sourceFile" :version="report.version" /><span>{{ report.groups.length }} registros</span></div></div><button v-if="canEdit" type="button" :class="['rw-button', editingEnabled ? 'rw-button-selected' : 'rw-button-subtle']" :aria-pressed="editingEnabled" :disabled="busy || hasUnsaved" @click="editingEnabled = !editingEnabled"><Pencil :size="16" />{{ editingEnabled ? 'Terminar edición' : 'Editar otros campos' }}</button></header>
+          <div class="rw-review-actions"><TrashManager ref="trash" kind="rows" :report-id="report.id" :targets="trashRows.map(trashTarget)" :disabled="busy || hasUnsaved || !!active || !!remissionRow || showRemission" @changed="trashChanged" /><button v-if="canEdit" type="button" class="rw-button rw-button-outlined" :disabled="busy || hasUnsaved || !!active || !!remissionRow" @click="showRemission = true"><Plus :size="18" />Agregar remisión</button></div>
+          <p class="rw-small-note">Este informe conserva su preparación anterior.</p>
+          <p v-if="hasUnsaved" class="rw-small-note">Hay cambios sin guardar. Guarda o cancela la edición antes de descargar.</p>
+          <div class="rw-worksheet-heading"><div><h3>VENTAS</h3><p>Diez columnas del archivo VENTAS MES</p></div><div class="rw-worksheet-total" aria-label="Total de VALOR_BRUT"><span>TOTAL · VALOR_BRUT</span><strong>{{ monthlyTotalDisplay }}</strong><small v-if="monthlyTotal === null">Hay importes por completar o confirmar.</small></div></div>
+          <ReportResultTable :key="invoiceTableEpoch" :rows="report.groups" :deletable="auth.hasPermission('commercial.reports.delete_rows')" :locked="busy || hasUnsaved || !!active || !!remissionRow || showRemission" @visible-rows="trashRows = $event" @delete="trash?.openDelete([trashTarget($event)])" :editable="canEdit && editingEnabled && !busy && !facturaDirty" :factura-editable="canEdit && !dirty && !active && (!busy || !!savingFactura)" :saving-factura="savingFactura" @dirty="facturaDirty = $event" @save-factura="saveFactura" @edit="open($event, 'excel')" />
+        </section>
+        <ReportRemissionEditor v-if="showRemission && canEdit" :report="report" @dirty="remissionDirty = $event" @working="remissionWorking = $event" @close="showRemission = false" @saved="remissionSaved" />
+        <ReportRowEditor v-if="remissionRow && canEdit" :key="remissionRow.key" :report="report" :row="remissionRow" @dirty="remissionDirty = $event" @close="remissionRow = null; remissionDirty = false" @saved="remissionSaved" @download="download" />
+        <section v-if="active" ref="panel" tabindex="-1" class="panel reports-editor" aria-label="Editar registro del informe mensual">
+          <ReportRecordEditor :key="`${active.key}-${editorEpoch}`" :group="active" :details="activeDetails" :ops="ops" :edit="edit"
+            :groups="report.groups" :edits="report.data.edits" :can-edit="canEdit" :busy="busy" :dirty="dirty" :regroup="regroup"
+            :code-choices="codeChoices" :initial-task="editorTask" @change="changed" @select-op="selectOp" @structural-change="changed"
+            @set-code="setCode" @undo-detail="undoDetail" @undo-group="undoGroup" @save="save('editor')"
+            @open-group="openPreviewGroup" @close="editingKey = null" />
+        </section>
+      </div>
+      <template v-else>
+      <ol class="reports-steps" aria-label="Pasos del reporte"><li><b>1</b> Datos preparados</li><li aria-current="step"><button @click="backToReview"><b>2</b> Revisar reporte</button></li><li><button @click="showDownload"><b>3</b> Informe mensual</button></li></ol>
       <section class="panel reports-source-summary" aria-label="Datos del reporte">
         <div class="reports-name-field"><label for="report-name">Nombre del reporte</label><input id="report-name" v-model="report.name" maxlength="180" :disabled="!canEdit || busy" @input="changed" /></div>
         <div class="reports-source-file-row">
@@ -270,7 +296,6 @@ onUnmounted(() => window.removeEventListener('beforeunload', protect))
         </div>
       </section>
       <section v-if="replacement" class="panel reports-replacement" aria-label="Revisión del nuevo archivo"><h2>Antes de actualizar la fuente</h2><p>{{ replacement.fileName }}: {{ replacement.retained }} detalles conservados, {{ replacement.added }} nuevos y {{ replacement.removed }} retirados.</p><p>Los ajustes de registros que cambien se conservan para reconfirmarlos. Los nuevos detalles requieren revisión.</p><details><summary>Ver registros de la nueva fuente</summary><ul><li v-for="g in replacement.preview.groups" :key="g.key">NUMERO {{ g.number }} · {{ g.op || 'OP pendiente' }} · {{ g.product || g.line }} · {{ g.details.length }} detalles</li></ul></details><button class="button primary" :disabled="busy" @click="confirmSource">Aplicar este archivo</button><button class="button" :disabled="busy" @click="replacement = null; replacementFile = null">Conservar archivo actual</button></section>
-      <template v-if="step === 2">
         <nav ref="reviewTabs" class="reports-review-tabs" aria-label="Secciones de revisión">
           <button :aria-pressed="reviewTab === 'records'" @click="selectReviewTab('records')"><FileSpreadsheet :size="18" aria-hidden="true" /> Informe de ventas <span>{{ report.groups.length }}</span></button>
           <button :aria-pressed="reviewTab === 'amounts'" @click="selectReviewTab('amounts')"><ClipboardList :size="18" aria-hidden="true" /> Informe de OPs <span>{{ unresolvedControls.length }} por comprobar</span></button>
@@ -312,42 +337,19 @@ onUnmounted(() => window.removeEventListener('beforeunload', protect))
           <div class="reports-section-head"><div><p class="eyebrow">NUMERO {{ activeAmount.number }}</p><h2>Revisar este importe</h2><p>{{ activeAmount.client }}</p></div><button class="button small" @click="amountId = null">Cerrar</button></div>
           <p class="muted">El valor de Manager puede repetirse en varios detalles. Confirma el total de este NUMERO y distribúyelo entre sus registros de ventas.</p>
           <div class="reports-amount-summary"><div><span>Valor de Manager</span><strong>{{ money(activeAmount.sourceAmount) }}</strong></div><div><span>Distribuido</span><strong>{{ money(controlsById.get(activeAmount.id)?.distributed ?? 0) }}</strong></div><div><span>Diferencia guardada</span><strong>{{ money(controlsById.get(activeAmount.id)?.difference ?? null) }}</strong></div></div>
-          <div v-if="canEdit" class="reports-amount-fields"><label>Total confirmado<input type="number" step="0.01" :value="activeAmount.confirmedAmount ?? ''" :disabled="busy" @input="activeAmount.confirmedAmount = inputMoney($event); changed()" /></label><button v-if="activeAmount.sourceAmount !== null" class="button small" :disabled="busy" @click="activeAmount.confirmedAmount = activeAmount.sourceAmount; changed()">Confirmar este valor de Manager</button><label class="reports-amount-reason">Explicación si el total cambia<input v-model="activeAmount.reason" maxlength="1000" :disabled="busy" @input="changed" /></label></div>
+          <div v-if="canEdit" class="reports-amount-fields"><label>Total confirmado<NumericInput v-model="activeAmount.confirmedAmount" :max-fraction-digits="2" step="0.01" :disabled="busy" @input="changed" /></label><button v-if="activeAmount.sourceAmount !== null" class="button small" :disabled="busy" @click="activeAmount.confirmedAmount = activeAmount.sourceAmount; changed()">Confirmar este valor de Manager</button><label class="reports-amount-reason">Explicación si el total cambia<input v-model="activeAmount.reason" maxlength="1000" :disabled="busy" @input="changed" /></label></div>
           <button v-if="canEdit" class="button primary" :disabled="busy || !dirty" @click="save()"><Save :size="17" /> Guardar y actualizar revisión</button>
         </section>
         <details v-if="report.data.details.some(d => d.excluded)" class="panel"><summary>Detalles excluidos</summary><p v-for="d in report.data.details.filter(x => x.excluded)" :key="d.id">Fila {{ d.sourceRow }} · {{ d.detail }} · Motivo: {{ d.reason }} <button v-if="canEdit" class="button small" :disabled="busy" @click="d.excluded = false; changed()">Volver a incluir</button></p></details>
         <details v-if="report.data.unappliedEdits.length" class="panel reports-history"><summary>Ajustes anteriores conservados para reconfirmar</summary><p>Cambió el contenido o la agrupación. Estos valores se conservan para que puedas revisarlos y copiarlos al registro correcto.</p><label v-if="canEdit">Registro de destino<select v-model="restoreTo"><option value="">Seleccionar</option><option v-for="g in report.groups" :key="g.key" :value="g.key">{{ g.number }} · {{ g.op }} · {{ g.product }}</option></select></label><article v-for="(previous, index) in report.data.unappliedEdits" :key="index"><p>FACTURA {{ previous.factura || 'Vacía' }} · {{ money(previous.amount) }} · {{ previous.client }} · {{ previous.line }} · {{ previous.seller }} · {{ previous.reason }}</p><button v-if="canEdit" class="button small" :disabled="!restoreTo" @click="restore(previous)">Copiar para reconfirmar</button></article></details>
         <details v-if="canEdit" class="panel reports-history"><summary>Actualizar el informe de Manager</summary><p>Guarda primero tus cambios. Verás las diferencias antes de aplicar el archivo.</p><label for="replace-manager">Nuevo archivo (.xlsx)<input id="replace-manager" type="file" accept=".xlsx" :disabled="busy || dirty" @change="previewSource" /></label></details>
-        <button class="button primary" @click="showDownload">Revisar descarga <ArrowRight :size="17" /></button>
-      </template>
-      <template v-else>
-        <section ref="downloadOverview" tabindex="-1" class="panel reports-export-overview" aria-label="Estado de la descarga">
-          <p class="eyebrow">PASO 3 · DESCARGAR EXCEL</p>
-          <h2>Descargar borrador · versión anterior</h2>
-          <div class="reports-export-state" :class="{ ready: downloadState === 'ready', failed: downloadState === 'failed' }" role="status">
-            <CircleCheck v-if="downloadState === 'ready'" :size="24" aria-hidden="true" /><Save v-else-if="downloadState === 'dirty'" :size="24" aria-hidden="true" /><CircleAlert v-else :size="24" aria-hidden="true" />
-            <div><h3>{{ downloadTitle }}</h3><p>{{ downloadDescription }}</p></div>
-          </div>
-          <dl class="reports-export-summary"><div><dt>Registros del Excel</dt><dd>{{ report.groups.length }}</dd></div><div><dt>Detalles incluidos</dt><dd>{{ includedDetails }}</dd></div><div><dt>Revisiones pendientes</dt><dd>{{ pendingTotal }}</dd></div></dl>
-          <p v-if="dirty" class="muted reports-table-note">Los pendientes corresponden a la última revisión guardada. Guarda para actualizarlos.</p>
-        </section>
-        <section class="panel reports-export-file" aria-label="Archivo a descargar">
-          <div class="reports-export-file-info"><span class="reports-export-file-icon"><FileSpreadsheet :size="26" aria-hidden="true" /></span><div><h2>BORRADOR VENTAS MES.xlsx</h2><p class="muted">Copia de los datos guardados de la preparación anterior, sin aprobación del nuevo flujo.</p></div></div>
-          <div class="reports-export-actions"><button v-if="canEdit && dirty" class="button primary" :disabled="busy" @click="save()"><Save :size="17" />{{ busy ? 'Guardando…' : 'Guardar y comprobar' }}</button><button v-if="canDownload" class="button" :class="{ primary: downloadReady }" :disabled="busy || !downloadReady" @click="download"><Download :size="18" />{{ busy ? 'Procesando…' : 'Descargar borrador' }}</button><button class="button" :disabled="busy" @click="backToReview"><ArrowLeft :size="17" /> Volver a revisar</button></div>
-          <p v-if="!canDownload" class="muted reports-table-note">Tu usuario no tiene permiso para descargar este Excel. Solicita la descarga a un usuario autorizado.</p>
-          <p v-if="!canEdit && !downloadReady" class="muted reports-table-note">La auxiliar comercial debe completar y guardar los pendientes para habilitar la descarga.</p>
-          <p v-if="error" class="form-error" role="alert">{{ error }} <button class="button small" :disabled="busy" @click="reloadSaved">Recargar versión guardada</button></p>
-          <p v-if="message" class="reports-success" role="status">{{ message }}</p>
-          <p v-if="report.lastExportedVersion" class="muted reports-table-note">{{ report.lastExportedVersion === report.version ? 'Esta versión ya se descargó. Puedes descargarla de nuevo.' : 'La última descarga corresponde a una versión anterior del reporte.' }}</p>
-        </section>
-        <section v-if="pendingTotal" class="panel reports-download-pending" aria-label="Pendientes para descargar">
-          <div class="reports-section-head"><div><h2>Qué falta por completar</h2><p class="muted">Abre un pendiente para revisar ese registro. Se muestran 5 por página.</p></div></div>
-          <nav class="reports-review-tabs" aria-label="Tipos de pendientes"><button :aria-pressed="downloadTab === 'records'" @click="downloadTab = 'records'"><FileSpreadsheet :size="18" aria-hidden="true" /> Informe de ventas <span>{{ pendingGroups.length }}</span></button><button :aria-pressed="downloadTab === 'amounts'" @click="downloadTab = 'amounts'"><ClipboardList :size="18" aria-hidden="true" /> Informe de OPs <span>{{ unresolvedControls.length }}</span></button></nav>
-          <div class="reports-toolbar"><label class="reports-search"><Search :size="18" /><span class="sr-only">Buscar pendiente</span><input v-model="downloadSearch" placeholder="Buscar número, OP o cliente" /></label></div>
-          <div class="reports-table-scroll"><table class="reports-table reports-pending-table"><thead><tr><th>Registro</th><th>Cliente</th><th>Qué debes completar</th><th>Acción</th></tr></thead><tbody><tr v-for="item in visibleDownloadItems" :key="item.key"><td data-label="Registro"><strong>NUMERO {{ item.number }}</strong><small>{{ item.description }}</small></td><td data-label="Cliente">{{ item.client }}</td><td data-label="Qué debes completar"><p v-for="issue in item.issues" :key="issue" class="reports-pending-reason">{{ issue }}</p></td><td data-label="Acción"><button class="button small" :disabled="busy" @click="reviewDownloadPending(item)">{{ item.group ? (canEdit ? 'Revisar registro' : 'Ver registro') : (canEdit ? 'Revisar importe' : 'Ver importe') }}<ArrowRight :size="15" aria-hidden="true" /></button></td></tr><tr v-if="!visibleDownloadItems.length"><td colspan="4">{{ downloadItems.length ? 'No hay pendientes para esta búsqueda.' : 'No quedan pendientes en este informe.' }}</td></tr></tbody></table></div>
-          <ReportPagination :page="downloadPage" :total="filteredDownloadItems.length" :page-size="pageSize" label="Páginas de pendientes" @change="downloadPage = $event" />
-        </section>
+        <button class="button primary" @click="showDownload">Ver informe mensual <ArrowRight :size="17" /></button>
       </template>
     </template>
   </AppLayout>
 </template>
+
+<style scoped>
+.rw-legacy-monthly > .rw-review-actions, .rw-legacy-monthly > .rw-small-note { padding: 0 24px 20px; margin: 0; }
+@media (max-width: 620px) { .rw-legacy-monthly > .rw-review-actions, .rw-legacy-monthly > .rw-small-note { padding-right: 16px; padding-left: 16px; } }
+</style>

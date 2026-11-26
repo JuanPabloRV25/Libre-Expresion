@@ -2,6 +2,9 @@ namespace Portal.Application.Users;
 
 public interface IUserService
 {
+    Task<IReadOnlyList<UserRoleDto>> ListRoleOptionsAsync(
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<UserDto>> ListAsync(
         string? search,
         bool? isActive,

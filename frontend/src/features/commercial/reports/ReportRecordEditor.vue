@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { Check, CircleAlert, CircleCheck, FileSpreadsheet, Save, Search, X } from '@lucide/vue'
-import { inputMoney, money } from './reportService'
+import { money, reportService } from './reportService'
+import NumericInput from '../../../components/NumericInput.vue'
+import { useRemotePage } from '../../../composables/useRemotePage'
+import WorkspacePagination from '../../../components/WorkspacePagination.vue'
 import ReportPagination from './ReportPagination.vue'
 import ReportExcelPreview from './ReportExcelPreview.vue'
 import type { GroupEdit, OpRecord, SalesDetail, SalesGroup } from './types'
@@ -14,7 +17,7 @@ const props = defineProps<{
   dirty: boolean; regroup: boolean; codeChoices: Record<string, boolean>; initialTask?: Task
 }>()
 const emit = defineEmits<{
-  change: []; selectOp: [detail: SalesDetail]; structuralChange: []; setCode: [id: string, value: boolean]
+  change: []; selectOp: [detail: SalesDetail, op?: OpRecord]; structuralChange: []; setCode: [id: string, value: boolean]
   undoDetail: [detail: SalesDetail]; undoGroup: []; save: []; openGroup: [key: string, task: Task]; close: []
 }>()
 const task = ref<Task>('op')
@@ -30,7 +33,8 @@ const needsOp = (d: SalesDetail) => !d.excluded && (!d.selectedOpId || !d.review
 const pendingDetails = computed(() => included.value.filter(needsOp))
 const missingReasons = computed(() => props.details.filter(d => d.excluded && !d.reason.trim()))
 const detail = computed(() => props.details.find(d => d.id === detailId.value) ?? props.details[0] ?? null)
-const selectedOp = computed(() => props.ops.find(op => op.id === detail.value?.selectedOpId) ?? null)
+const selectedRecord = ref<OpRecord | null>(null), selectedLoading = ref(false), opError = ref('')
+const selectedOp = computed(() => props.ops.find(op => op.id === detail.value?.selectedOpId) ?? (selectedRecord.value?.id === detail.value?.selectedOpId ? selectedRecord.value : null))
 const visibleDetails = computed(() => props.details.slice((detailPage.value - 1) * pageSize, detailPage.value * pageSize))
 const detailIndex = computed(() => Math.max(0, props.details.findIndex(d => d.id === detailId.value)))
 const factura = computed(() => props.edit?.factura ?? props.group.factura)
@@ -58,10 +62,24 @@ const status = computed(() => {
   return 'Registro revisado y guardado.'
 })
 const nextTask = computed<Task>(() => pendingDetails.value.length || missingReasons.value.length || remainingSavedIssues.value.length ? 'op' : 'excel')
-const candidates = computed(() => {
-  const query = opSearch.value.trim().toLocaleLowerCase('es')
-  return props.ops.filter(op => `${op.number} ${op.code} ${op.client} ${op.product}`.toLocaleLowerCase('es').includes(query)).slice(0, 50)
+const { items: candidates, page: candidatePage, total: candidateTotal, loading: candidateLoading, error: candidateError } = useRemotePage({
+  query: () => [opSearch.value, pickerOpen.value],
+  load: (page, size, signal) => pickerOpen.value ? reportService.opsPage(opSearch.value, page, size, signal)
+    : Promise.resolve({ items: [], page: 1, pageSize: size, totalCount: 0, totalPages: 1 }),
 })
+let selectionController: AbortController | undefined, selectionSequence = 0
+watch(() => detail.value?.selectedOpId, async id => {
+  selectionController?.abort(); const ticket = ++selectionSequence
+  opError.value = ''; selectedLoading.value = false; selectedRecord.value = null
+  if (!id) return
+  const available = props.ops.find(op => op.id === id) ?? candidates.value.find(op => op.id === id)
+  if (available) { selectedRecord.value = available; return }
+  selectionController = new AbortController(); selectedLoading.value = true
+  try { const record = await reportService.op(id, selectionController.signal); if (ticket === selectionSequence) selectedRecord.value = record }
+  catch (error) { if (ticket === selectionSequence) opError.value = error instanceof Error ? error.message : 'No fue posible consultar la OP conservada.' }
+  finally { if (ticket === selectionSequence) selectedLoading.value = false }
+}, { immediate: true })
+onScopeDispose(() => { selectionSequence++; selectionController?.abort() })
 const selectedRetained = computed(() => !!detail.value?.selectedOpId && !candidates.value.some(op => op.id === detail.value?.selectedOpId))
 const codeValue = computed(() => detail.value ? props.codeChoices[detail.value.id] ?? detail.value.usePortalCode : false)
 const canConfirm = computed(() => !!detail.value?.selectedOpId && !!detail.value.selectedProduct.trim() && !detail.value.excluded)
@@ -105,7 +123,7 @@ function chooseOp(event: Event) {
   const current = detail.value
   if (!current || !props.canEdit || props.busy) return
   current.selectedOpId = (event.target as HTMLSelectElement).value || null
-  emit('selectOp', current)
+  emit('selectOp', current, candidates.value.find(op => op.id === current.selectedOpId))
 }
 function changeDetail<K extends keyof SalesDetail>(field: K, value: SalesDetail[K], structural = false) {
   const current = detail.value
@@ -182,10 +200,12 @@ function moveTab(event: KeyboardEvent) {
           </div>
           <div v-if="pickerOpen && canEdit" class="record-op-picker">
             <label class="record-op-search"><Search :size="18" aria-hidden="true" /><span class="sr-only">Buscar OP por número, cliente o producto</span><input ref="searchInput" v-model="opSearch" :disabled="busy" placeholder="Buscar OP, cliente o producto" /></label>
-            <label :for="`record-op-${detail.id}`">OP del detalle<select :id="`record-op-${detail.id}`" aria-label="OP del detalle" :value="detail.selectedOpId ?? ''" :disabled="busy" @change="chooseOp"><option value="">Sin seleccionar</option><option v-if="selectedRetained" :value="detail.selectedOpId ?? ''">{{ detail.selectedOpNumber }} · {{ detail.selectedProduct }} (selección conservada)</option><option v-for="op in candidates" :key="op.id" :value="op.id">{{ op.number }}{{ op.code ? ' / ' + op.code : '' }} · {{ op.client }} · {{ op.product || 'Producto por completar' }}</option></select></label>
-            <p class="record-review-help">{{ candidates.length ? `${candidates.length} opciones · hasta 50 coincidencias.` : 'No hay coincidencias. Cambia la búsqueda.' }} La selección se confirma con el botón de abajo.</p>
+            <label :for="`record-op-${detail.id}`">OP del detalle<select :id="`record-op-${detail.id}`" aria-label="OP del detalle" :value="detail.selectedOpId ?? ''" :disabled="busy || candidateLoading || !!candidateError" @change="chooseOp"><option value="">Sin seleccionar</option><option v-if="selectedRetained" :value="detail.selectedOpId ?? ''">{{ detail.selectedOpNumber }} · {{ detail.selectedProduct }} (selección conservada)</option><option v-for="op in candidates" :key="op.id" :value="op.id">{{ op.number }}{{ op.code ? ' / ' + op.code : '' }} · {{ op.client }} · {{ op.product || 'Producto por completar' }}</option></select></label>
+            <p v-if="candidateLoading" class="record-review-help" role="status">Consultando OPs…</p><p v-else-if="candidateError" class="form-error" role="alert">{{ candidateError }}</p><p v-else class="record-review-help">{{ candidateTotal ? `${candidateTotal} opciones disponibles.` : 'No hay coincidencias. Cambia la búsqueda.' }} La selección se confirma con el botón de abajo.</p>
+            <WorkspacePagination v-model="candidatePage" :total="candidateTotal" :disabled="candidateLoading || busy" label="Páginas de OP disponibles" />
           </div>
-          <label v-if="canEdit && detail.selectedOpId && !selectedOp?.product" class="record-missing-product">Producto que falta en el histórico<input :value="detail.selectedProduct" aria-label="Producto que falta en el histórico" :aria-describedby="`record-product-help-${detail.id}`" maxlength="500" :disabled="busy" @input="changeDetail('selectedProduct', text($event), true)" /><small :id="`record-product-help-${detail.id}`">Se completa en este reporte.</small></label>
+          <p v-if="opError" class="form-error" role="alert">{{ opError }} La selección guardada se conserva.</p>
+          <label v-if="canEdit && detail.selectedOpId && !selectedLoading && !opError && !selectedOp?.product" class="record-missing-product">Producto que falta en el histórico<input :value="detail.selectedProduct" aria-label="Producto que falta en el histórico" :aria-describedby="`record-product-help-${detail.id}`" maxlength="500" :disabled="busy" @input="changeDetail('selectedProduct', text($event), true)" /><small :id="`record-product-help-${detail.id}`">Se completa en este reporte.</small></label>
           <div v-if="canEdit" class="record-confirm-actions">
             <button class="button" :class="{ primary: !(detail.reviewed && canConfirm) }" :disabled="busy || !canConfirm || detail.reviewed" @click="confirmDetail"><Check :size="17" aria-hidden="true" />{{ detail.reviewed && canConfirm ? 'OP y producto confirmados' : 'Confirmar OP y producto' }}</button>
             <button v-if="detail.reviewed" class="record-review-text-button" :disabled="busy" @click="changeDetail('reviewed', false)">Volver a revisar</button>
@@ -193,7 +213,7 @@ function moveTab(event: KeyboardEvent) {
         </template>
         <div v-else class="record-excluded-notice"><strong>Este detalle está excluido del Excel.</strong><label v-if="canEdit">Motivo<input :value="detail.reason" aria-label="Motivo" :aria-describedby="!detail.reason.trim() ? `record-exclusion-help-${detail.id}` : undefined" maxlength="1000" :disabled="busy" :aria-invalid="!detail.reason.trim()" @input="changeDetail('reason', text($event))" /><small v-if="!detail.reason.trim()" :id="`record-exclusion-help-${detail.id}`">Escribe el motivo para guardar esta exclusión.</small></label><p v-else>Motivo: {{ detail.reason || 'Sin completar' }}</p><button v-if="canEdit" class="button small" :disabled="busy" @click="changeDetail('excluded', false, true)">Volver a incluir</button></div>
 
-        <details class="record-origin"><summary>Ver origen del detalle</summary><dl><div><dt>Archivo</dt><dd>{{ detail.sourceFile }}</dd></div><div><dt>Hoja y fila</dt><dd>{{ detail.sheet }} · Fila {{ detail.sourceRow }}</dd></div><div><dt>OP en Manager</dt><dd>{{ detail.managerOp || 'Sin dato' }}</dd></div><div><dt>Valor original</dt><dd>{{ money(detail.rawAmount) }}</dd></div></dl></details>
+        <details class="record-origin"><summary>Ver origen del detalle</summary><dl><div><dt>Archivo</dt><dd>{{ detail.sourceFile }}</dd></div><div><dt>Hoja y fila</dt><dd>{{ detail.sheet }} · Fila {{ detail.sourceRow }}</dd></div><div><dt>OP en Manager</dt><dd>{{ detail.managerOp || 'Sin dato' }}</dd></div><div><dt>Valor original</dt><dd>{{ detail.sourceAmountMissing ? 'Sin importe informado' : money(detail.rawAmount) }}</dd></div></dl></details>
         <details v-if="canEdit" class="record-other-corrections"><summary>Otras correcciones de este detalle</summary>
           <label class="record-check"><input type="checkbox" :checked="detail.excluded" :disabled="busy" @change="changeDetail('excluded', ($event.target as HTMLInputElement).checked, true)" />Excluir del reporte</label>
           <label v-if="!detail.excluded">Motivo<input :value="detail.reason" maxlength="1000" :disabled="busy" @input="changeDetail('reason', text($event))" /></label>
@@ -211,7 +231,7 @@ function moveTab(event: KeyboardEvent) {
       <ReportExcelPreview :groups="groups" :edits="edits" :active-key="group.key" :can-edit="canEdit" :busy="busy" @open="emit('openGroup', $event, 'excel')" />
       <form v-if="edit && canEdit && !regroup" class="record-excel-form" @submit.prevent="emit('save')">
         <div class="record-excel-form-heading"><h3>Completar la fila seleccionada</h3><span>NUMERO {{ group.number }} · OP {{ group.op || 'por confirmar' }}</span></div>
-        <div class="record-primary-fields"><label :for="`record-factura-${group.key}`">FACTURA · Manual<input :id="`record-factura-${group.key}`" :value="edit.factura" aria-label="FACTURA · Manual" :aria-describedby="`record-factura-help-${group.key}`" maxlength="50" :disabled="busy" :aria-invalid="!edit.factura.trim()" @input="changeEdit('factura', text($event))" /><small :id="`record-factura-help-${group.key}`">Columna FACTURA de VENTAS MES.</small></label><label :for="`record-amount-${group.key}`">Importe del registro<input :id="`record-amount-${group.key}`" aria-label="Importe del registro" :aria-describedby="`record-amount-help-${group.key}`" type="number" step="0.01" :value="edit.amount ?? ''" :disabled="busy" :aria-invalid="edit.amount === null" @input="changeEdit('amount', inputMoney($event))" /><small :id="`record-amount-help-${group.key}`">Columna VALOR_BRUT del Excel.</small></label></div>
+        <div class="record-primary-fields"><label :for="`record-factura-${group.key}`">FACTURA · Manual<input :id="`record-factura-${group.key}`" :value="edit.factura" aria-label="FACTURA · Manual" :aria-describedby="`record-factura-help-${group.key}`" maxlength="50" :disabled="busy" :aria-invalid="!edit.factura.trim()" @input="changeEdit('factura', text($event))" /><small :id="`record-factura-help-${group.key}`">Columna FACTURA de VENTAS MES.</small></label><label :for="`record-amount-${group.key}`">Importe del registro<NumericInput :id="`record-amount-${group.key}`" aria-label="Importe del registro" :aria-describedby="`record-amount-help-${group.key}`" :max-fraction-digits="2" step="0.01" :model-value="edit.amount" :disabled="busy" :aria-invalid="edit.amount === null" @update:model-value="changeEdit('amount', $event)" @input="emit('change')" /><small :id="`record-amount-help-${group.key}`">Columna VALOR_BRUT del Excel.</small></label></div>
         <details class="record-secondary-fields"><summary>Corregir estos datos</summary><div class="record-secondary-grid"><label>Cliente<input :value="edit.client ?? group.client" maxlength="500" :disabled="busy" @input="changeEdit('client', text($event))" /></label><label>Línea<input :value="edit.line ?? group.line" maxlength="200" :disabled="busy" @input="changeEdit('line', text($event))" /></label><label>Vendedor<input :value="edit.seller ?? group.seller" maxlength="200" :disabled="busy" @input="changeEdit('seller', text($event))" /></label><label class="record-correction-note">Nota de la corrección<input :value="edit.reason" maxlength="1000" :disabled="busy" @input="changeEdit('reason', text($event))" /></label></div><button type="button" class="button small" :disabled="busy" @click="emit('undoGroup')">Deshacer ajustes del registro</button></details>
       </form>
     </section>

@@ -17,6 +17,11 @@ public static class ReportEndpoints
             catch (ReportValidationException ex) { return Results.Json(new { code = "commercial_report", message = ex.Message }, statusCode: ex.Status); }
         });
         group.MapGet("/", (ICommercialReportService service, CancellationToken ct) => service.List(ct)).RequireAuthorization(ReportPermissionCodes.View);
+        group.MapGet("/page", (string? search, int? page, int? pageSize, ICommercialReportService service, CancellationToken ct) =>
+            service.ListPage(search, page ?? 1, pageSize ?? 5, ct)).RequireAuthorization(ReportPermissionCodes.View);
+        group.MapGet("/ops/page", (string? search, int? page, int? pageSize, ICommercialReportService service, CancellationToken ct) =>
+            service.OpsPage(search, page ?? 1, pageSize ?? 5, ct)).RequireAuthorization(ReportPermissionCodes.View);
+        group.MapGet("/ops/{id:guid}", (Guid id, ICommercialReportService service, CancellationToken ct) => service.OpEntry(id, ct)).RequireAuthorization(ReportPermissionCodes.View);
         group.MapGet("/ops", (string? search, ICommercialReportService service, CancellationToken ct) => service.Ops(search, ct)).RequireAuthorization(ReportPermissionCodes.View);
         group.MapPost("/ops", (SaveOpRecordRequest request, ICommercialReportService service, CancellationToken ct) => service.SaveOp(null, request, ct))
             .RequireAuthorization(ReportPermissionCodes.Edit).AddEndpointFilter<AntiforgeryEndpointFilter>();
@@ -26,17 +31,24 @@ public static class ReportEndpoints
         group.MapPost("/ops/import", async (HttpRequest request, ICommercialReportService service, CancellationToken ct) =>
         { var file = await ReadFile(request, ct); return Results.Ok(await service.ImportOps(file.Bytes, file.Name, ct)); })
             .RequireAuthorization(ReportPermissionCodes.Edit).AddEndpointFilter<AntiforgeryEndpointFilter>();
-        group.MapPost("/", async (HttpRequest request, ICommercialReportService service, CancellationToken ct) =>
-        { var file = await ReadFile(request, ct); return Results.Ok(await service.Create(file.Bytes, file.Name, ct)); })
+        group.MapPost("/", async (HttpRequest request, bool? compact, ICommercialReportService service, CancellationToken ct) =>
+        { var file = await ReadFile(request, ct); return Results.Ok(Compact(await service.Create(file.Bytes, file.Name, ct), compact)); })
             .RequireAuthorization(ReportPermissionCodes.Edit).AddEndpointFilter<AntiforgeryEndpointFilter>();
         group.MapGet("/{id:guid}", (Guid id, ICommercialReportService service, CancellationToken ct) => service.Get(id, ct)).RequireAuthorization(ReportPermissionCodes.View);
-        group.MapPost("/{id:guid}/prepared/preview", (Guid id, SavePreparedReportRequest request, ICommercialReportService service, CancellationToken ct) => service.SavePrepared(id, request, true, ct))
+        group.MapGet("/{id:guid}/workspace", (Guid id, ICommercialReportService service, CancellationToken ct) => service.Workspace(id, ct)).RequireAuthorization(ReportPermissionCodes.View);
+        group.MapGet("/{id:guid}/history/page", (Guid id, int version, string? search, string? ids, int? page, int? pageSize, ICommercialReportService service, CancellationToken ct) =>
+            service.HistoryPage(id, version, search, ParseIds(ids), page ?? 1, pageSize ?? 5, ct)).RequireAuthorization(ReportPermissionCodes.View);
+        group.MapGet("/{id:guid}/history/{entryId:guid}", (Guid id, Guid entryId, int version, ICommercialReportService service, CancellationToken ct) =>
+            service.HistoryEntry(id, version, entryId, ct)).RequireAuthorization(ReportPermissionCodes.View);
+        group.MapPost("/{id:guid}/prepared/preview", async (Guid id, SavePreparedReportRequest request, bool? compact, ICommercialReportService service, CancellationToken ct) => Compact(await service.SavePrepared(id, request, true, ct), compact))
             .RequireAuthorization(ReportPermissionCodes.Edit).AddEndpointFilter<AntiforgeryEndpointFilter>();
-        group.MapPut("/{id:guid}/prepared", (Guid id, SavePreparedReportRequest request, ICommercialReportService service, CancellationToken ct) => service.SavePrepared(id, request, false, ct))
+        group.MapPut("/{id:guid}/prepared", async (Guid id, SavePreparedReportRequest request, bool? compact, ICommercialReportService service, CancellationToken ct) => Compact(await service.SavePrepared(id, request, false, ct), compact))
             .RequireAuthorization(ReportPermissionCodes.Edit).AddEndpointFilter<AntiforgeryEndpointFilter>();
-        group.MapPost("/{id:guid}/approve", (Guid id, ApproveReportRequest request, ICommercialReportService service, CancellationToken ct) => service.Approve(id, request.Version, ct))
+        group.MapPost("/{id:guid}/remissions", async (Guid id, AddRemissionRequest request, bool? compact, ICommercialReportService service, CancellationToken ct) => Compact(await service.AddRemission(id, request, ct), compact))
             .RequireAuthorization(ReportPermissionCodes.Edit).AddEndpointFilter<AntiforgeryEndpointFilter>();
-        group.MapPut("/{id:guid}", (Guid id, SaveReportRequest request, ICommercialReportService service, CancellationToken ct) => service.Save(id, request, ct))
+        group.MapPost("/{id:guid}/approve", async (Guid id, ApproveReportRequest request, bool? compact, ICommercialReportService service, CancellationToken ct) => Compact(await service.Approve(id, request.Version, ct), compact))
+            .RequireAuthorization(ReportPermissionCodes.Edit).AddEndpointFilter<AntiforgeryEndpointFilter>();
+        group.MapPut("/{id:guid}", async (Guid id, SaveReportRequest request, bool? compact, ICommercialReportService service, CancellationToken ct) => Compact(await service.Save(id, request, ct), compact))
             .RequireAuthorization(ReportPermissionCodes.Edit).AddEndpointFilter<AntiforgeryEndpointFilter>();
         group.MapPost("/{id:guid}/source", async (Guid id, HttpRequest request, ICommercialReportService service, CancellationToken ct) =>
         {
@@ -53,6 +65,19 @@ public static class ReportEndpoints
         group.MapGet("/sources/{sourceId:guid}", async (Guid sourceId, ICommercialReportService service, CancellationToken ct) =>
         { var source = await service.Original(sourceId, ct); return Results.File(source.Bytes, ExcelType, source.Name); }).RequireAuthorization(ReportPermissionCodes.View);
         return endpoints;
+    }
+    private static ReportDto Compact(ReportDto report, bool? compact)
+    {
+        if (compact == true && report.Data.Preparation is not null) report.Data.Preparation.History = [];
+        return report;
+    }
+    private static Guid[]? ParseIds(string? ids)
+    {
+        if (ids is null) return null;
+        if (ids.Length == 0) return [];
+        var values = ids.Split(',', StringSplitOptions.RemoveEmptyEntries);
+        if (values.Length > 500 || values.Any(v => !Guid.TryParse(v, out _))) throw new ReportValidationException("Los identificadores históricos no son válidos.");
+        return values.Select(Guid.Parse).Distinct().ToArray();
     }
     private static async Task<(byte[] Bytes, string Name)> ReadFile(HttpRequest request, CancellationToken ct)
     {

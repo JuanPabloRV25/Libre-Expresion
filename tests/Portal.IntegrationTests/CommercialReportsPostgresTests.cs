@@ -78,8 +78,8 @@ public sealed partial class CommercialProductionOrderEndpointsTests
         Assert.Equal(HttpStatusCode.OK, review.StatusCode);
         var pending = await review.Content.ReadFromJsonAsync<JsonElement>(); var version = pending.GetProperty("version").GetInt32();
         await LoginAsync(a, assistant); await LoginAsync(b, assistant);
-        var results = await Task.WhenAll(SendWithCsrfAsync(a, HttpMethod.Post, $"/api/commercial/production-orders/{orderId}/submit", new { version, customerOrderNumber = "25280" }),
-            SendWithCsrfAsync(b, HttpMethod.Post, $"/api/commercial/production-orders/{orderId}/submit", new { version, customerOrderNumber = "25280" }));
+        var results = await Task.WhenAll(SendWithCsrfAsync(a, HttpMethod.Post, $"/api/commercial/production-orders/{orderId}/submit", new { version, customerOrderNumber = "25280", supplierEmail = "supplier@example.test", requestKey = Guid.NewGuid() }),
+            SendWithCsrfAsync(b, HttpMethod.Post, $"/api/commercial/production-orders/{orderId}/submit", new { version, customerOrderNumber = "25280", supplierEmail = "supplier@example.test", requestKey = Guid.NewGuid() }));
         Assert.Single(results, r => r.StatusCode == HttpStatusCode.OK); Assert.Single(results, r => r.StatusCode == HttpStatusCode.Conflict);
         using (var scope = factory.Services.CreateScope())
         {

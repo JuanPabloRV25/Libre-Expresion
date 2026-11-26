@@ -4,7 +4,7 @@ import { ArrowRight, ArrowUpRight, Check, Search } from '@lucide/vue'
 import type { OpRecord, ReportChange, ReportReview, SalesDetail, SalesGroup } from './types'
 import { changeComparison, changeFieldLabel, changeValue, presentReportChanges, searchChangeEntry } from './reportChangePresentation'
 import type { ChangeEntry } from './reportChangePresentation'
-import WorkspacePagination from './WorkspacePagination.vue'
+import WorkspacePagination from '../../../components/WorkspacePagination.vue'
 import { reviewDate, reviewDecisionLabel } from './reportReviewPresentation'
 
 const props = defineProps<{ changes: ReportChange[]; details: SalesDetail[]; history: OpRecord[]; rows?: SalesGroup[]; review?: ReportReview | null }>()
@@ -59,7 +59,7 @@ function unavailableReferences(entry: ChangeEntry) {
         </ul>
       </div>
       <details class="rc-evidence"><summary>Consultar datos de origen</summary>
-        <div v-if="sources(entry).length" class="rc-evidence-section"><h4>Informe de ventas</h4><ul><li v-for="detail in sources(entry)" :key="detail.id"><strong>Fila {{ detail.sourceRow }} · {{ detail.sheet }}</strong><small>{{ detail.sourceFile }}</small><dl><dt>Número OP</dt><dd>{{ detail.managerOp || 'Celda vacía' }}</dd><dt>Cliente</dt><dd>{{ detail.client || 'Celda vacía' }}</dd><dt>Línea</dt><dd>{{ detail.line || 'Celda vacía' }}</dd><dt>Importe</dt><dd>{{ changeValue('VALOR_BRUT', String(detail.rawAmount)) }}</dd><dt>Detalle</dt><dd>{{ detail.detail || 'Celda vacía' }}</dd></dl></li></ul></div>
+        <div v-if="sources(entry).length" class="rc-evidence-section"><h4>Informe de ventas</h4><ul><li v-for="detail in sources(entry)" :key="detail.id"><strong>Fila {{ detail.sourceRow }} · {{ detail.sheet }}</strong><small>{{ detail.sourceFile }}</small><dl><dt>Número OP</dt><dd>{{ detail.managerOp || 'Celda vacía' }}</dd><dt>Cliente</dt><dd>{{ detail.client || 'Celda vacía' }}</dd><dt>Línea</dt><dd>{{ detail.line || 'Celda vacía' }}</dd><dt>Importe</dt><dd>{{ detail.sourceAmountMissing ? 'Celda vacía' : changeValue('VALOR_BRUT', String(detail.rawAmount)) }}</dd><dt>Detalle</dt><dd>{{ detail.detail || 'Celda vacía' }}</dd></dl></li></ul></div>
         <div v-if="records(entry).length" class="rc-evidence-section"><h4>Informe de OPs</h4><ul><li v-for="record in records(entry)" :key="record.id"><strong>OP {{ record.number }}</strong><dl><dt>Cliente · columna F</dt><dd>{{ record.data.cells[5] || 'Celda vacía' }}</dd><dt>Referencia · columna G</dt><dd>{{ record.data.cells[6] || 'Celda vacía' }}</dd></dl></li></ul></div>
         <p v-if="unavailableReferences(entry)" class="rc-explanation">Algunas referencias de origen ya no están disponibles en este reporte.</p>
         <details class="rc-full-explanation"><summary>Ver explicación completa de los ajustes</summary><ul><li v-for="change in entry.changes" :key="change.id"><strong>{{ changeFieldLabel(change.field) }}</strong><p>{{ change.reason }}</p><template v-if="changeComparison(change)"><dl><dt>Antes</dt><dd><p v-for="(value, index) in change.before" :key="index">{{ changeValue(change.field, value) }}</p></dd><dt>Ahora</dt><dd>{{ changeValue(change.field, change.after) }}</dd></dl></template><p v-else-if="change.after && change.kind !== 'columns_removed'" class="rc-explanation">Valor conservado: {{ changeValue(change.field, change.after) }}</p><p v-else-if="change.kind === 'columns_removed'" class="rc-explanation">Columnas: {{ change.before.join(', ') }}</p></li></ul></details>

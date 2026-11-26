@@ -4,6 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { CirclePlus, FileSpreadsheet, PackageCheck, Save, Trash2, UploadCloud, UserRound, WandSparkles } from '@lucide/vue'
 import AppLayout from '../../../layouts/AppLayout.vue'
 import PageHeader from '../../../components/PageHeader.vue'
+import NumericInput from '../../../components/NumericInput.vue'
+import { formatNumber, reportNumericValidity } from '../../../utils/numberFormat'
 import { ApiError } from '../../../api/httpClient'
 import { productionOrdersService } from './productionOrdersService'
 import { commercialDraftFromQuotation } from './quotationDraft'
@@ -14,7 +16,7 @@ const router = useRouter()
 const id = computed(() => typeof route.params.id === 'string' ? route.params.id : undefined)
 const relatedOrderId = computed(() => !id.value && typeof route.query.relatedTo === 'string' ? route.query.relatedTo : undefined)
 const relatedOrder = ref<ProductionOrderDetail>()
-const cancelTarget = computed(() => relatedOrder.value ? `/commercial/production-orders/${relatedOrder.value.id}` : '/commercial/production-orders')
+const cancelTarget = computed(() => id.value ? `/commercial/production-orders/${id.value}` : relatedOrder.value ? `/commercial/production-orders/${relatedOrder.value.id}` : '/commercial/production-orders')
 const loading = ref(Boolean(id.value))
 const saving = ref(false)
 const errorMessage = ref('')
@@ -24,6 +26,8 @@ const selectedItem = ref(0)
 const selectedOption = ref(0)
 const reviewingQuotation = ref(false)
 const quotationReady = ref(false)
+const revisionNumber = ref(1)
+const commercialForm = ref<HTMLFormElement | null>(null)
 
 const emptyMaterial = (): CommercialMaterialInput => ({ material: '', weight: '', caliber: '', optionalSpecifications: '' })
 const emptyPrintLine = (): CommercialPrintLineInput => ({ product: '', inks: '', process: '', specials: '' })
@@ -40,6 +44,7 @@ const form = reactive<CommercialOrderInput>({
 const totalValue = computed(() => form.quantity != null && form.unitValue != null ? form.quantity * form.unitValue : null)
 
 function loadDetail(order: ProductionOrderDetail) {
+  revisionNumber.value = order.revisionNumber ?? 1
   quotationReady.value = order.checklist.quotationReady
   const c = order.commercial
   Object.assign(form, {
@@ -75,6 +80,7 @@ onMounted(async () => {
 })
 
 async function submit() {
+  if (!reportNumericValidity(commercialForm.value)) return
   saving.value = true
   errorMessage.value = ''
   try {
@@ -131,16 +137,16 @@ function removeRow<T>(rows: T[], index: number, empty: () => T) {
 }
 
 function money(value: number | null) {
-  return value == null ? '—' : new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(value)
+  return value == null ? '—' : formatNumber(value, { maximumFractionDigits: 2 })
 }
-function quantity(value: number) { return new Intl.NumberFormat('es-CO', { maximumFractionDigits: 2 }).format(value) }
+function quantity(value: number) { return formatNumber(value) }
 </script>
 
 <template>
   <AppLayout>
     <button v-if="!id && reviewingQuotation" class="back-link commercial-back-button" type="button" @click="returnToQuotation">← Volver a la selección</button>
     <RouterLink v-else class="back-link" :to="id ? `/commercial/production-orders/${id}` : cancelTarget">← Volver</RouterLink>
-    <PageHeader eyebrow="COMERCIAL · ORDEN DE PRODUCCIÓN" :title="id ? 'Editar borrador' : reviewingQuotation ? 'Revisar orden antes de crear' : 'Nueva orden'" description="Diligencia la información comercial. Producción tendrá su propia sección después del envío." />
+    <PageHeader eyebrow="COMERCIAL · ORDEN DE PRODUCCIÓN" :title="id ? (revisionNumber > 1 ? `Editar versión ${revisionNumber}` : 'Editar borrador') : reviewingQuotation ? 'Revisar orden antes de crear' : 'Nueva orden'" description="Diligencia la información comercial. Producción tendrá su propia sección después del envío." />
     <section v-if="relatedOrder" class="related-order-context">
       <div><p class="eyebrow">OPERACIÓN EN CURSO</p><strong>{{ relatedOrder.code }} ya está guardada</strong><span>{{ relatedOrder.commercial.productName || 'Producto pendiente' }} · {{ quantity(relatedOrder.commercial.quantity || 0) }} unidades</span></div>
       <RouterLink class="button secondary compact" :to="`/commercial/production-orders/${relatedOrder.id}`">Ver OP anterior</RouterLink>
@@ -162,7 +168,7 @@ function quantity(value: number) { return new Intl.NumberFormat('es-CO', { maxim
         <div class="commercial-form-actions"><RouterLink class="button secondary" :to="cancelTarget">Cancelar</RouterLink><button class="button primary" type="button" :disabled="saving" @click="continueFromQuotation"><WandSparkles :size="18" /> Continuar y revisar datos</button></div>
       </div>
     </section>
-    <form v-else class="commercial-form-layout" @submit.prevent="submit">
+    <form v-else ref="commercialForm" class="commercial-form-layout" @submit.prevent="submit">
       <aside class="commercial-form-guide">
         <span class="guide-number">01</span><strong>Información comercial</strong><p>Los campos marcados con * serán necesarios para enviar la orden.</p>
         <nav><a href="#client">Cliente y pedido</a><a href="#characteristics">Características</a><a href="#production-specs">Especificaciones</a><a href="#dispatch">Despacho</a></nav>
@@ -175,6 +181,9 @@ function quantity(value: number) { return new Intl.NumberFormat('es-CO', { maxim
           <div><p class="eyebrow">{{ quotationReady ? 'COTIZACIÓN DE ORIGEN' : 'COTIZACIÓN PENDIENTE' }}</p><h2>{{ form.quotationNumber || 'Adjunta la cotización de esta OP' }}</h2><p>{{ quotationReady ? 'Si reemplazas el archivo se repetirá la importación y se conservará el historial del documento anterior.' : 'Las órdenes duplicadas no reutilizan la cotización anterior. Selecciona el PDF o Excel correspondiente a esta nueva venta.' }}</p></div>
           <label class="button secondary"><UploadCloud :size="17" /> {{ quotationReady ? 'Seleccionar reemplazo PDF/Excel' : 'Seleccionar cotización PDF/Excel' }}<input type="file" hidden accept=".pdf,.xlsx,.xls" @change="selectQuotation" /></label>
           <div v-if="preview" class="quotation-replace-selection"><label>Producto<select v-model.number="selectedItem" @change="selectedOption = 0"><option v-for="item in preview.items" :key="item.index" :value="item.index">{{ item.productName || item.description }}</option></select></label><label>Cantidad<select v-model.number="selectedOption"><option v-for="(option, index) in preview.items[selectedItem]?.options || []" :key="index" :value="index">{{ quantity(option.quantity) }} · {{ money(option.unitValue) }} c/u</option></select></label><button class="button primary" type="button" :disabled="saving" @click="replaceQuotation">{{ quotationReady ? 'Reimportar cotización' : 'Adjuntar e importar cotización' }}</button></div>
+          <ul v-if="preview?.warnings.length" class="quotation-warnings">
+            <li v-for="warning in preview.warnings" :key="warning">{{ warning }}</li>
+          </ul>
         </section>
         <section v-else class="panel quotation-replace-card quotation-draft-notice">
           <div><p class="eyebrow">VISTA PREVIA SIN GUARDAR</p><h2>{{ form.quotationNumber || 'Cotización importada' }}</h2><p>Revisa y completa la información. La OP solo se creará cuando pulses <strong>Guardar borrador</strong>. Volver o cancelar no creará ningún registro.</p></div>
@@ -188,8 +197,8 @@ function quantity(value: number) { return new Intl.NumberFormat('es-CO', { maxim
             <label><span class="field-label">Nombre del cliente <em>*</em></span><input v-model="form.clientName" maxlength="180" /></label>
             <label><span class="field-label">Producto <em>*</em></span><input v-model="form.productName" maxlength="180" /></label>
             <label><span class="field-label">Orden de compra del cliente</span><input v-model="form.clientPurchaseOrder" maxlength="100" /></label>
-            <label><span class="field-label">Cantidad ordenada <em>*</em></span><input v-model.number="form.quantity" min="0" step="0.01" type="number" /></label>
-            <label><span class="field-label">Valor unitario</span><input v-model.number="form.unitValue" min="0" step="0.01" type="number" /></label>
+            <label><span class="field-label">Cantidad ordenada <em>*</em></span><NumericInput v-model="form.quantity" min="0" step="0.01" /></label>
+            <label><span class="field-label">Valor unitario</span><NumericInput v-model="form.unitValue" min="0" step="0.01" :max-fraction-digits="2" /></label>
             <label><span class="field-label">Ciudad / País</span><input v-model="form.cityCountry" maxlength="180" placeholder="Opcional" /></label>
             <label><span class="field-label">Dirección</span><input v-model="form.address" maxlength="500" placeholder="Opcional" /></label>
           </div>
@@ -250,7 +259,7 @@ function quantity(value: number) { return new Intl.NumberFormat('es-CO', { maxim
             <label><span class="field-label">Ficha técnica</span><select v-model="form.technicalSheetMode"><option value="none">No aplica</option><option value="physical">Física</option><option value="digital">Digital</option><option value="both">Física y digital</option></select></label>
           </div>
           <label class="commercial-check"><input v-model="form.partialDelivery" type="checkbox" /><span><strong>Permitir entrega parcial</strong><small>Activa este campo solo si la orden admite despachos parciales.</small></span></label>
-          <label v-if="form.partialDelivery" class="compact-number"><span class="field-label">Cantidad de entrega parcial</span><input v-model.number="form.partialDeliveryQuantity" min="0" step="0.01" type="number" /></label>
+          <label v-if="form.partialDelivery" class="compact-number"><span class="field-label">Cantidad de entrega parcial</span><NumericInput v-model="form.partialDeliveryQuantity" min="0" step="0.01" /></label>
           <label><span class="field-label">Requisitos legales y contractuales</span><textarea v-model="form.legalContractRequirements" maxlength="2000" rows="3" /></label>
         </section>
 

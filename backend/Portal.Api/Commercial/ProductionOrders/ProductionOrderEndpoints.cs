@@ -5,17 +5,24 @@ using Portal.Domain.Commercial.ProductionOrders;
 
 namespace Portal.Api.Commercial.ProductionOrders;
 
-public static class ProductionOrderEndpoints
+public static partial class ProductionOrderEndpoints
 {
     private static readonly JsonSerializerOptions FormJsonOptions = new(JsonSerializerDefaults.Web);
 
     public static IEndpointRouteBuilder MapCommercialProductionOrderEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/commercial/production-orders");
+        MapVersionEndpoints(group);
 
         group.MapGet("/", ListAsync)
             .RequireAuthorization(CommercialPermissionCodes.OrdersView);
+        group.MapGet("/page", PageAsync)
+            .RequireAuthorization(CommercialPermissionCodes.OrdersView);
         group.MapGet("/{id:guid}", GetAsync)
+            .RequireAuthorization(CommercialPermissionCodes.OrdersView);
+        group.MapGet("/{id:guid}/pdf", DownloadPdfAsync)
+            .RequireAuthorization(CommercialPermissionCodes.OrdersView);
+        group.MapGet("/{id:guid}/excel", DownloadExcelAsync)
             .RequireAuthorization(CommercialPermissionCodes.OrdersView);
         group.MapPost("/", CreateAsync)
             .RequireAuthorization(CommercialPermissionCodes.OrdersCreate)
@@ -57,6 +64,11 @@ public static class ProductionOrderEndpoints
         group.MapPost("/{id:guid}/submit", SubmitAsync)
             .RequireAuthorization(CommercialPermissionCodes.OrdersSubmit)
             .AddEndpointFilter<AntiforgeryEndpointFilter>();
+        group.MapGet("/{id:guid}/external-delivery/preview", ExternalPreviewAsync)
+            .RequireAuthorization(CommercialPermissionCodes.OrdersView);
+        group.MapPost("/{id:guid}/external-delivery/retry", RetryExternalAsync)
+            .RequireAuthorization(CommercialPermissionCodes.OrdersSubmit)
+            .AddEndpointFilter<AntiforgeryEndpointFilter>();
         group.MapPost("/{id:guid}/duplicate", DuplicateAsync)
             .RequireAuthorization(CommercialPermissionCodes.OrdersDuplicate)
             .AddEndpointFilter<AntiforgeryEndpointFilter>();
@@ -86,6 +98,34 @@ public static class ProductionOrderEndpoints
 
     private static async Task<IResult> GetAsync(Guid id, IProductionOrderService service, CancellationToken cancellationToken) =>
         Map(await service.GetAsync(id, cancellationToken));
+
+    private static async Task<IResult> DownloadPdfAsync(Guid id, HttpContext context, IProductionOrderService service, CancellationToken cancellationToken)
+    {
+        var result = await service.DownloadPdfAsync(id, cancellationToken);
+        context.Response.Headers.CacheControl = "no-store, private";
+        return result.Status == ProductionOrderOperationStatus.Success
+            ? Results.File(result.Content!, "application/pdf", result.FileName)
+            : Map(new ProductionOrderOperationResult(result.Status));
+    }
+
+    private static async Task<IResult> DownloadExcelAsync(Guid id, HttpContext context, IProductionOrderService service, CancellationToken cancellationToken)
+    {
+        var result = await service.DownloadExcelAsync(id, cancellationToken);
+        context.Response.Headers.CacheControl = "no-store, private";
+        return result.Status == ProductionOrderOperationStatus.Success
+            ? Results.File(result.Content!, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", result.FileName)
+            : Map(new ProductionOrderOperationResult(result.Status));
+    }
+
+    private static async Task<IResult> PageAsync(string? search, string? status, string? statusGroup,
+        bool? assignedToMe, int? page, int? pageSize, IProductionOrderService service, CancellationToken cancellationToken)
+    {
+        var group = (statusGroup ?? "all").Trim().ToLowerInvariant();
+        if (group is not ("all" or "active" or "closed"))
+            return Results.BadRequest(new { code = "invalid_status_group", message = "El grupo de estados no es válido." });
+        return Results.Ok(await service.PageAsync(new ProductionOrderPageQuery(search, status, assignedToMe ?? false,
+            group, page ?? 1, pageSize ?? 25), cancellationToken));
+    }
 
     private static async Task<IResult> CreateAsync(SaveCommercialOrderCommand request, IProductionOrderService service, CancellationToken cancellationToken)
     {
@@ -185,8 +225,15 @@ public static class ProductionOrderEndpoints
     private static async Task<IResult> ReturnForCorrectionAsync(Guid id, ReturnRequest request, IProductionOrderService service, CancellationToken cancellationToken) =>
         Map(await service.ReturnForCorrectionAsync(id, request.Version, request.Reason, cancellationToken));
 
-    private static async Task<IResult> SubmitAsync(Guid id, ApprovalRequest request, IProductionOrderService service, CancellationToken cancellationToken) =>
-        Map(await service.SubmitAsync(id, request.Version, request.CustomerOrderNumber, cancellationToken));
+    private static async Task<IResult> SubmitAsync(Guid id, ExternalDeliveryCommand request, IProductionOrderService service, CancellationToken cancellationToken) =>
+        Map(await service.SendExternalAsync(id, request, cancellationToken));
+    private static async Task<IResult> RetryExternalAsync(Guid id, ExternalDeliveryCommand request, IProductionOrderService service, CancellationToken cancellationToken) =>
+        Map(await service.RetryExternalAsync(id, request, cancellationToken));
+    private static async Task<IResult> ExternalPreviewAsync(Guid id, IProductionOrderService service, CancellationToken cancellationToken)
+    {
+        var result = await service.ExternalPreviewAsync(id, cancellationToken);
+        return result.Status == ProductionOrderOperationStatus.Success ? Results.Ok(result.Preview) : Map(new ProductionOrderOperationResult(result.Status, ErrorMessage: result.ErrorMessage));
+    }
 
     private static async Task<IResult> DuplicateAsync(Guid id, IProductionOrderService service, CancellationToken cancellationToken) =>
         Map(await service.DuplicateAsync(id, cancellationToken));

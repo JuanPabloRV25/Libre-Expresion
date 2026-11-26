@@ -8,6 +8,8 @@ public sealed class ReportReviewData
     public int SchemaVersion { get; set; } = 1;
     public int PolicyVersion { get; set; } = 1;
     public List<ReportReviewCase> Cases { get; set; } = [];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<ReportReviewCase>? ArchivedCases { get; set; }
     public List<ReportReviewDecision> Decisions { get; set; } = [];
     public List<ReportApproval> Approvals { get; set; } = [];
     public ReportReviewSummary Summary { get; set; } = new();
@@ -194,7 +196,7 @@ public static class ReportReviewPolicy
             }
             var opContextChanged = oldRow is not null && OpContext(oldRow) != OpContext(row);
             // An edited formerly automatic association must be explicitly decided; it is not a new automatic business rule.
-            if (opContextChanged && !restoring && current.Findings.All(f => f.Field != "NUMERO OP"))
+            if (opContextChanged && !row.IsRemission && !restoring && current.Findings.All(f => f.Field != "NUMERO OP"))
             {
                 AddFinding(preparation, row.Key, "op_content_changed", "NUMERO OP", "explicit_decision_after_edit", "validation", row.Op,
                     "Cambió un dato del cruce OP. Confirma explícitamente la OP de este registro o conserva N/A.", row.DetailIds);
@@ -357,13 +359,13 @@ public static class ReportReviewPolicy
     public static void Approve(PreparedReportData data, string actor, int reportVersion, DateTimeOffset occurredAt)
     {
         if (data.RuleVersion < 3 || data.Review is null) throw new ReportValidationException("Prepara un nuevo borrador antes de aprobar esta versión anterior.");
-        if (data.Rows.Count == 0 || !HasCompleteCases(data) || data.Review.Cases.Any(c => c.Findings.Any(f => f.Resolution != "resolved")))
+        if (data.Rows.Count == 0 && !data.EmptyByDeletion || !HasCompleteCases(data) || data.Review.Cases.Any(c => c.Findings.Any(f => f.Resolution != "resolved")))
             throw new ReportValidationException("Resuelve todos los casos pendientes antes de aprobar VENTAS MES.");
         foreach (var approval in data.Review.Approvals) approval.Valid = false;
         data.Review.Approvals.Add(new() { Actor = actor, ReportVersion = reportVersion, OccurredAt = occurredAt, ContentFingerprint = ContentFingerprint(data) });
     }
 
-    public static bool IsApproved(PreparedReportData data, int? reportVersion = null) => data.RuleVersion >= 3 && data.Rows.Count > 0 && data.Review is not null && HasCompleteCases(data) &&
+    public static bool IsApproved(PreparedReportData data, int? reportVersion = null) => data.RuleVersion >= 3 && (data.Rows.Count > 0 || data.EmptyByDeletion) && data.Review is not null && HasCompleteCases(data) &&
         data.Review.Cases.All(c => c.Findings.All(f => f.Resolution == "resolved")) && data.Review.Approvals.Any(a =>
             a.Valid && a.ContentFingerprint == ContentFingerprint(data) && (!reportVersion.HasValue || a.ReportVersion == reportVersion.Value));
 
@@ -376,7 +378,7 @@ public static class ReportReviewPolicy
         {
             var current = preparation.Review.Cases.SingleOrDefault(c => c.RowKey == row.Key);
             // Missing case is never a certificate of automatic success.
-            if (current is null || current.Findings.Count == 0 && current.AutomaticRule != "source_singleton_op")
+            if (current is null || current.Findings.Count == 0 && current.AutomaticRule != "source_singleton_op" && !row.IsRemission)
             { summary.ValidationRows++; summary.PendingCases++; summary.PendingFindings++; continue; }
             var pending = current.Findings.Where(f => f.Resolution != "resolved").ToArray();
             if (pending.Length > 0)
@@ -384,7 +386,7 @@ public static class ReportReviewPolicy
                 if (pending.Any(f => f.InitialClassification == "conflict")) summary.ConflictRows++; else summary.ValidationRows++;
                 summary.PendingCases++; summary.PendingFindings += pending.Length;
             }
-            else if (current.Findings.Any(f => f.Provenance == "human") || preparation.RowEdits.Any(e => e.Key == row.Key && HasEffectiveNonFacturaEdit(e))) summary.HumanResolvedRows++;
+            else if (row.IsRemission || current.Findings.Any(f => f.Provenance == "human") || preparation.RowEdits.Any(e => e.Key == row.Key && HasEffectiveNonFacturaEdit(e))) summary.HumanResolvedRows++;
             else summary.AutomaticRows++;
         }
         foreach (var current in preparation.Review.Cases.Where(c => c.Scope == "file"))
@@ -403,9 +405,9 @@ public static class ReportReviewPolicy
     private static string InitialClassification(ReportReviewCase data) => data.Findings.Any(f => f.InitialClassification == "conflict") ? "conflict" : data.Findings.Count > 0 ? "validation" : "automatic";
     private static bool HasCompleteCases(PreparedReportData data) => data.Review is not null && data.Rows.All(row =>
         data.Review.Cases.Count(c => c.RowKey == row.Key) == 1 && data.Review.Cases.Any(c =>
-            c.RowKey == row.Key && c.Scope == "row" && (c.Findings.Count > 0 || c.AutomaticRule == "source_singleton_op")));
+            c.RowKey == row.Key && c.Scope == "row" && (c.Findings.Count > 0 || c.AutomaticRule == "source_singleton_op" || row.IsRemission)));
     private static string OpContext(SalesGroup row) => SalesReportEngine.Key(row.Op, row.Number, row.Line, string.Join("\n", row.Details));
-    private static string Dependency(SalesGroup row, string field) => field == "NUMERO OP" ? OpContext(row)
+    internal static string Dependency(SalesGroup row, string field) => field == "NUMERO OP" ? OpContext(row)
         : field == "VALOR_BRUT" && row.AmountMode is not null ? SalesReportEngine.Key(field, FieldValue(row, field), row.AmountMode, ReportAmountPolicy.OpSet(row.Op))
         : SalesReportEngine.Key(field, FieldValue(row, field));
     private static string FieldValue(SalesGroup row, string field) => field switch
@@ -424,7 +426,7 @@ public static class ReportReviewPolicy
         edit.HistoryReferenceId.HasValue || edit.Number is not null || edit.Date is not null || edit.Client is not null ||
         edit.Term is not null || edit.SetAmount || edit.Detail is not null || edit.Line is not null || edit.Seller is not null;
     private static string HistoricalNumber(OpRecordDto row) => row.Data.Cells.ElementAtOrDefault(0) ?? row.Number;
-    private static void Resolve(ReportReviewFinding finding, string decisionId, string dependency)
+    internal static void Resolve(ReportReviewFinding finding, string decisionId, string dependency)
     {
         finding.Resolution = "resolved"; finding.Provenance = "human"; finding.DecisionId = decisionId; finding.DependencyFingerprint = dependency;
     }

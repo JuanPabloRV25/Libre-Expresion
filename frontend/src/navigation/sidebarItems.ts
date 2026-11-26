@@ -35,7 +35,7 @@ export interface SidebarFolder {
 export type SidebarEntry = SidebarItem | SidebarFolder
 
 export interface SidebarGroup {
-  id: 'administration' | 'commercial'
+  id: 'administration' | 'commercial' | 'financial'
   label: string
   icon: SidebarIconName
   items: readonly SidebarEntry[]
@@ -72,10 +72,23 @@ export const sidebarGroups: readonly SidebarGroup[] = [
         permission: 'commercial.reports.view',
         routePrefix: '/commercial/reports',
         children: [
-          { label: 'Informe Mensual', to: '/commercial/reports/monthly', icon: 'reports', permission: 'commercial.reports.view', activePrefixes: ['/commercial/reports/ventas'] },
+          { label: 'Dashboard comercial', to: '/commercial/reports/dashboard', icon: 'reports', permission: 'commercial.reports.view' },
+          { label: 'Reporte de ventas', to: '/commercial/reports/sales', icon: 'reports', permission: 'commercial.reports.view', activePrefixes: ['/commercial/reports/ventas'] },
+          { label: 'Informe mensual', to: '/commercial/reports/monthly', icon: 'reports', permission: 'commercial.reports.view' },
           { label: 'Informe OPs', to: '/commercial/reports/ops', icon: 'orders', permission: 'commercial.reports.view' },
+          { label: 'Remisión y facturas', to: '/commercial/reports/generation', icon: 'reports', permission: 'commercial.reports.view' },
+          { label: 'Tráfico', to: '/commercial/reports/trafico', icon: 'orders', permission: 'commercial.reports.view' },
+          { label: 'Cuadro control de ventas', to: '/commercial/reports/control-ventas', icon: 'reports', permission: 'commercial.reports.view' },
         ],
       },
+    ],
+  },
+  {
+    id: 'financial',
+    label: 'Financiera',
+    icon: 'reports',
+    items: [
+      { label: 'Cartera', to: '/financial/cartera', icon: 'reports', permission: 'financial.cartera.view' },
     ],
   },
 ]

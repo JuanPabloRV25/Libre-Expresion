@@ -5,6 +5,7 @@ public static class ReportInvoicePolicy
 {
     public static SalesReportData ApplyDefaults(SalesReportData data)
     {
+        if (data.ImportedFinalWorkbook) return data;
         if (data.Preparation is not { } preparation) return data;
 
         for (var index = 0; index < preparation.AutomaticRows.Count; index++)

@@ -1,0 +1,85 @@
+.cartera { display: grid; gap: 1rem; min-width: 0; }
+.cartera-cut-list {
+  --rw-ink: var(--charcoal);
+  --rw-muted: var(--muted);
+  --rw-border: var(--line);
+  --rw-soft: #f8f7f6;
+  min-width: 0;
+  display: grid;
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: white;
+  overflow: hidden;
+  color: var(--charcoal);
+}
+.cartera-cut-list > header { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 20px 24px; }
+.cartera-cut-list h2 { margin: 0; font-size: 1.18rem; font-weight: 650; letter-spacing: -.02em; }
+.cartera-cut-list button { font: inherit; }
+.cartera-cut-list button:disabled { opacity: .45; cursor: default; }
+.cartera-cut-list :focus-visible { outline: 3px solid var(--orange); outline-offset: 3px; }
+.cartera-cut { display: flex; gap: 14px; align-items: center; padding: .65rem 24px; border-top: 1px solid var(--rw-soft); }
+.cartera-cut:hover { background: var(--rw-soft); }
+.cartera-cut > span:nth-child(2) { display: grid; gap: .15rem; min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.cartera-cut strong { font-size: .95rem; overflow-wrap: anywhere; font-weight: 600; }
+.cartera-cut small { font-size: .79rem; color: var(--muted); }
+.cartera-cut > svg { flex-shrink: 0; color: var(--muted); }
+.cartera-cut-icon { display: grid; place-items: center; width: 45px; height: 48px; flex: 0 0 auto; color: var(--orange-dark); border: 1px solid var(--line); background: var(--orange-soft); border-radius: 10px; }
+.cartera-cut-empty { padding: 25px 18px; margin: 0; color: var(--muted); font-size: .93rem; }
+@media (max-width: 760px) {
+  .cartera-cut-list > header { flex-wrap: wrap; padding: 18px; }
+  .cartera-cut { padding-inline: 18px; gap: 10px; }
+  .cartera-cut-icon { width: 37px; height: 42px; }
+  .cartera-cut strong { font-size: .87rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cartera-cut-list * { scroll-behavior: auto !important; transition: none !important; }
+}
+.cartera-bar { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem; }
+.cartera-bar h2 { margin: 0 auto 0 0; font-size: 1.1rem; }
+.cartera-surface { border: 1px solid var(--border, #d7dde5); border-radius: .75rem; padding: 1rem; min-width: 0; }
+.cartera-filters { margin-top: 1rem; }
+.cartera label, .cartera-panel label { display: grid; gap: .3rem; font-weight: 600; }
+.cartera-report-surface > .rw-pagination { padding: .625rem 0 0; }
+.cartera-report-surface .rw-page-selector { display: flex; align-items: center; gap: .375rem; font-weight: 500; }
+.cartera :is(input, select), .cartera-panel :is(input, select) { min-width: 0; max-width: 100%; font: inherit; }
+.cartera-filters input[type="number"] { width: 6.5rem; }
+.cartera-bar label { min-width: 0; max-width: 100%; }
+.cartera .cartera-check, .cartera-panel .cartera-check { display: flex; align-items: center; gap: .45rem; }
+.cartera-panel .cartera-check input[type="checkbox"] { flex: 0 0 1rem; width: 1rem; height: 1rem; margin: 0; padding: 0; accent-color: var(--orange); }
+.cartera-panel .cartera-active-check { justify-self: start; min-height: 2rem; }
+.cartera-totals { display: flex; flex-wrap: wrap; gap: 1.4rem; margin: 1rem 0; }
+.cartera-totals dt, .cartera-form dt { font-size: .82rem; }
+.cartera-totals dd, .cartera-form dd { margin: .2rem 0 0; }
+.cartera-totals dd { font-weight: 700; font-size: 1.15rem; }
+.cartera-scroll { width: 100%; overflow-x: auto; }
+@media (min-width: 821px) {
+  .app-shell.sidebar-collapsed .content:has(> .cartera > .cartera-report-surface) {
+    max-width: none;
+    padding-inline: 1rem;
+  }
+}
+.cartera-table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+.cartera-table :is(th, td) { padding: .65rem .75rem; border-bottom: 1px solid var(--border, #d7dde5); text-align: left; white-space: nowrap; }
+.cartera-table .cartera-number { text-align: right; font-variant-numeric: tabular-nums; }
+.cartera-table small, .cartera-advisor-list small { display: block; }
+.cartera-mail-action { display: block; margin-top: .2rem; }
+.cartera-link { appearance: none; border: 0; padding: 0; background: transparent; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+.cartera-error { color: var(--danger, #a12320); margin: .35rem 0; }
+.cartera-panel { top: 0; right: 0; bottom: 0; left: auto; margin: 0; height: 100dvh; max-height: none; width: min(100%, 29rem); max-width: 100%; border: 0; padding: 1.25rem; background: var(--surface, #fff); color: var(--text, #182332); overflow: auto; }
+.cartera-panel::backdrop { background: rgb(20 28 37 / 45%); }
+.cartera-panel .cartera-bar { align-items: center; margin-bottom: .85rem; }
+.cartera-form { display: grid; gap: .75rem; margin: 1rem 0; }
+.cartera-form > button { justify-self: start; }
+.cartera-history { padding: .65rem .8rem; border: 1px solid var(--line); border-radius: .6rem; }
+.cartera-history summary { cursor: pointer; font-weight: 600; }
+.cartera-mail-message { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cartera-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .8rem; }
+.cartera-metrics .cartera-surface { display: grid; gap: .3rem; }
+.cartera-metrics strong { font-size: 1.25rem; }
+.cartera-advisor-group h3 { margin: 0 0 .4rem; font-size: .85rem; }
+.cartera-advisor-group + .cartera-advisor-group { margin-top: .85rem; }
+.cartera-advisor-group-disabled { padding: .65rem .75rem .1rem; border: 1px solid var(--line, #e5e0dc); border-radius: .6rem; background: #faf8f7; }
+.cartera-advisor-list { list-style: none; margin: 0; padding: 0; }
+.cartera-advisor-list li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .55rem 0; border-top: 1px solid var(--border, #d7dde5); }
+@media (max-width: 500px) { .cartera-surface { padding: .65rem; } .cartera-totals { gap: 1rem; } }

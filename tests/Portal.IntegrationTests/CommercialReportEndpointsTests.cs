@@ -88,7 +88,7 @@ public sealed partial class CommercialProductionOrderEndpointsTests
             Assert.Equal(823500, sheet.GetRow(3).GetCell(7).NumericCellValue);
             Assert.Equal(3, sheet.GetRow(3).GetCell(8).StringCellValue.Split('\n').Length);
             Assert.Equal(823500, sheet.GetRow(1).GetCell(7).NumericCellValue);
-            Assert.NotNull(output.GetSheet("CUMPLIMIENTO"));
+            Assert.Null(output.GetSheet("CUMPLIMIENTO")); Assert.Equal(1, output.NumberOfSheets);
             Assert.DoesNotContain("IVA", sheet.GetRow(2).Cells.Select(c => c.ToString()));
         }
         var changed = ManagerFile("Etiqueta modificada");
@@ -112,7 +112,7 @@ public sealed partial class CommercialProductionOrderEndpointsTests
     {
         await using var factory = new PortalApiFactory(); await SeedSuperadminAsync(factory);
         var first = await CreateUserInExistingRoleAsync(factory, DatabaseSeeder.CommercialAssistantRoleName, "Primera");
-        var second = await CreateUserInExistingRoleAsync(factory, DatabaseSeeder.CommercialAssistantRoleName, "Segunda");
+        var second = await CreatePermissionedUserAsync(factory, "Edición propia", [ReportPermissionCodes.View, ReportPermissionCodes.Edit, ReportPermissionCodes.Export]);
         var agent = await CreateUserInExistingRoleAsync(factory, DatabaseSeeder.CommercialAgentRoleName, "Agente");
         using var a = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true }); await LoginAsync(a, first);
         using var b = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true }); await LoginAsync(b, second);

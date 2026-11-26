@@ -23,7 +23,7 @@ describe('sidebar permission navigation', () => {
     expect(items.map((item) => item.to)).not.toContain('/demo/emails')
   })
 
-  it('shows the Reports folder and its two submodules only with its own permission', () => {
+  it('separates sales preparation, monthly results and OP history under the Reports permission', () => {
     const commercial = visibleSidebarGroups(p => p === 'commercial.reports.view')
     expect(commercial.map(g => g.id)).toEqual(['commercial'])
     expect(commercial[0].items).toHaveLength(1)
@@ -31,11 +31,20 @@ describe('sidebar permission navigation', () => {
     expect(reports.label).toBe('Reportes')
     expect('to' in reports).toBe(false)
     expect('children' in reports && reports.children.map(item => [item.label, item.to, item.permission])).toEqual([
-      ['Informe Mensual', '/commercial/reports/monthly', 'commercial.reports.view'],
+      ['Dashboard comercial', '/commercial/reports/dashboard', 'commercial.reports.view'],
+      ['Reporte de ventas', '/commercial/reports/sales', 'commercial.reports.view'],
+      ['Informe mensual', '/commercial/reports/monthly', 'commercial.reports.view'],
       ['Informe OPs', '/commercial/reports/ops', 'commercial.reports.view'],
+      ['Remisión y facturas', '/commercial/reports/generation', 'commercial.reports.view'],
+      ['Tráfico', '/commercial/reports/trafico', 'commercial.reports.view'],
+      ['Cuadro control de ventas', '/commercial/reports/control-ventas', 'commercial.reports.view'],
     ])
+    expect('children' in reports && reports.children.find(item => item.label === 'Reporte de ventas')?.activePrefixes).toEqual(['/commercial/reports/ventas'])
+    expect('children' in reports && reports.children.find(item => item.label === 'Informe mensual')?.activePrefixes).toBeUndefined()
     expect(visibleSidebarItems(p => p === 'commercial.reports.view').map(item => item.to)).toEqual([
-      '/commercial/reports/monthly', '/commercial/reports/ops',
+      '/commercial/reports/dashboard',
+      '/commercial/reports/sales', '/commercial/reports/monthly', '/commercial/reports/ops',
+      '/commercial/reports/generation', '/commercial/reports/trafico', '/commercial/reports/control-ventas',
     ])
     expect(visibleSidebarItems(p => p === 'commercial.production_orders.view').map(item => item.to)).not.toContain('/commercial/reports/ops')
   })

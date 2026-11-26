@@ -2,6 +2,12 @@ namespace Portal.Application.Commercial.ProductionOrders;
 
 public sealed record ProductionOrderListQuery(string? Search, string? Status, bool AssignedToMe = false);
 
+public sealed record ProductionOrderPageQuery(string? Search = null, string? Status = null,
+    bool AssignedToMe = false, string StatusGroup = "all", int Page = 1, int PageSize = 25);
+
+public sealed record ProductionOrderPageDto(IReadOnlyList<ProductionOrderSummaryDto> Items,
+    int Page, int PageSize, int TotalItems, int TotalPages);
+
 public sealed record ProductionOrderReviewerDto(Guid Id, string Name, string? SecondaryLabel);
 
 public sealed record ProductionOrderReviewersResult(
@@ -27,7 +33,10 @@ public sealed record ProductionOrderSummaryDto(
     ProductionOrderPersonDto? ProductionOwner,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    IReadOnlyList<string> AllowedActions);
+    IReadOnlyList<string> AllowedActions)
+{
+    public int RevisionNumber { get; init; } = 1;
+}
 
 public sealed record CommercialOrderDto(
     string? CustomerOrderNumber,
@@ -186,7 +195,11 @@ public sealed record ProductionOrderDetailDto(
     DateTimeOffset? ReviewReturnedAt,
     DateTimeOffset? ProductionReceivedAt,
     DateTimeOffset? CompletedAt,
-    IReadOnlyList<string> AllowedActions);
+    IReadOnlyList<string> AllowedActions)
+{
+    public ExternalDeliveryInfo? ExternalDelivery { get; init; }
+    public int RevisionNumber { get; init; } = 1;
+}
 
 public sealed record CommercialMaterialInput(
     string? Material,

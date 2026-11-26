@@ -11,10 +11,14 @@ internal sealed class ProductionOrderConfiguration : IEntityTypeConfiguration<Pr
     {
         builder.ToTable("CommercialProductionOrders");
         builder.HasKey(order => order.Id);
+        builder.HasQueryFilter(order => order.DeletedAt == null);
+        builder.Property(order => order.DeletionReason).HasMaxLength(500);
+        builder.HasIndex(order => order.DeletedAt);
         builder.Property(order => order.Consecutive).ValueGeneratedOnAdd();
         builder.HasIndex(order => order.Consecutive).IsUnique();
         builder.Property(order => order.Status).HasConversion<string>().HasColumnType("varchar(40)").HasMaxLength(40).IsRequired();
         builder.Property(order => order.Version).IsConcurrencyToken().IsRequired();
+        builder.Property(order => order.RevisionNumber).HasDefaultValue(1).IsRequired();
 
         Text(builder, order => order.CustomerOrderNumber, 100);
         Text(builder, order => order.QuotationNumber, 100);

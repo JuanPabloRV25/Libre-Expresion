@@ -9,6 +9,10 @@ public sealed class ProductionOrder
     public ProductionOrderStatus Status { get; set; } = ProductionOrderStatus.Draft;
 
     public int Version { get; set; } = 1;
+    public int RevisionNumber { get; set; } = 1;
+    public DateTimeOffset? DeletedAt { get; set; }
+    public Guid? DeletedByUserId { get; set; }
+    public string? DeletionReason { get; set; }
 
     public Guid CommercialOwnerUserId { get; set; }
 

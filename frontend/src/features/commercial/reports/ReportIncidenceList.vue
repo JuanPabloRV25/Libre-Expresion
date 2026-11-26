@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { ChevronRight, FileSpreadsheet } from '@lucide/vue'
 import type { ReviewCase, ReviewFinding, SalesReport } from './types'
 import { pendingReviewCases } from './reportReviewPresentation'
-import WorkspacePagination from './WorkspacePagination.vue'
+import WorkspacePagination from '../../../components/WorkspacePagination.vue'
 const props = defineProps<{ report: SalesReport; selectedId: string; locked: boolean }>()
 const emit = defineEmits<{ select: [value: { item: ReviewCase; finding: ReviewFinding }] }>()
 const page = ref(1)

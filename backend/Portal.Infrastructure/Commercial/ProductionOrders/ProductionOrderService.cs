@@ -1,4 +1,5 @@
 using System.Net.Mail;
+using System.Data;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Portal.Application.Commercial.ProductionOrders;
@@ -7,15 +8,18 @@ using Portal.Domain.Auditing;
 using Portal.Domain.Commercial.ProductionOrders;
 using Portal.Infrastructure.Identity;
 using Portal.Infrastructure.Persistence;
+using Portal.Infrastructure.Commercial.Reports;
 
 namespace Portal.Infrastructure.Commercial.ProductionOrders;
 
-public sealed class ProductionOrderService(
+public sealed partial class ProductionOrderService(
     ApplicationDbContext dbContext,
     ICurrentUserService currentUserService,
     IQuotationImporter quotationImporter,
     IProductionOrderDocumentStorage documentStorage,
-    TimeProvider timeProvider) : IProductionOrderService
+    TimeProvider timeProvider,
+    ExternalProductionPackage externalPackage,
+    Microsoft.Extensions.Options.IOptions<Portal.Infrastructure.Notifications.EmailOptions> emailOptions) : IProductionOrderService
 {
     private const int MaximumLineCount = 20;
 
@@ -24,49 +28,11 @@ public sealed class ProductionOrderService(
         CancellationToken cancellationToken = default)
     {
         var currentUser = await RequireCurrentUserAsync(cancellationToken);
-        var permissions = currentUser.Permissions;
-        var canManage = Has(permissions, CommercialPermissionCodes.OrdersManage);
-        var canViewProduction = Has(permissions, CommercialPermissionCodes.OrdersViewProduction);
-        var canReview = Has(permissions, CommercialPermissionCodes.OrdersReview);
-        var orders = dbContext.Set<ProductionOrder>().AsNoTracking();
-
-        if (!canManage)
-        {
-            orders = orders.Where(order => order.CommercialOwnerUserId == currentUser.Id
-                || (canReview && order.CurrentAssigneeUserId == currentUser.Id)
-                || (canViewProduction && (order.Status == ProductionOrderStatus.ReadyForProduction
-                    || order.Status == ProductionOrderStatus.InProduction
-                    || order.Status == ProductionOrderStatus.Completed
-                    || order.Status == ProductionOrderStatus.Cancelled)));
-        }
-
-        if (query.AssignedToMe)
-        {
-            orders = orders.Where(order => order.CurrentAssigneeUserId == currentUser.Id);
-        }
-
-        if (!string.IsNullOrWhiteSpace(query.Search))
-        {
-            var search = query.Search.Trim().ToLower();
-            orders = orders.Where(order =>
-                (order.ClientName != null && order.ClientName.ToLower().Contains(search))
-                || (order.ProductName != null && order.ProductName.ToLower().Contains(search))
-                || (order.CustomerOrderNumber != null && order.CustomerOrderNumber.ToLower().Contains(search))
-                || order.Consecutive.ToString().Contains(search));
-        }
-
-        if (!string.IsNullOrWhiteSpace(query.Status))
-        {
-            if (!TryParseStatus(query.Status, out var status))
-            {
-                return [];
-            }
-
-            orders = orders.Where(order => order.Status == status);
-        }
+        var orders = FilterOrders(query.Search, query.Status, query.AssignedToMe, "all", currentUser);
 
         var rows = await orders
             .OrderByDescending(order => order.UpdatedAt)
+            .ThenByDescending(order => order.Id)
             .Take(500)
             .ToArrayAsync(cancellationToken);
         var people = await LoadPeopleAsync(
@@ -78,6 +44,62 @@ public sealed class ProductionOrderService(
             people[order.CommercialOwnerUserId],
             order.ProductionOwnerUserId is { } productionOwnerId ? people.GetValueOrDefault(productionOwnerId) : null,
             AllowedActions(order, currentUser))).ToArray();
+    }
+
+    public async Task<ProductionOrderPageDto> PageAsync(ProductionOrderPageQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        var currentUser = await RequireCurrentUserAsync(cancellationToken);
+        var page = Math.Clamp(query.Page, 1, 1_000_000);
+        var pageSize = Math.Clamp(query.PageSize, 1, 100);
+        var orders = FilterOrders(query.Search, query.Status, query.AssignedToMe, query.StatusGroup, currentUser);
+        var totalItems = await orders.CountAsync(cancellationToken);
+        var rows = await orders.OrderByDescending(order => order.UpdatedAt).ThenByDescending(order => order.Id)
+            .Skip((page - 1) * pageSize).Take(pageSize).ToArrayAsync(cancellationToken);
+        var people = await LoadPeopleAsync(rows.SelectMany(order =>
+            new[] { (Guid?)order.CommercialOwnerUserId, order.ProductionOwnerUserId }), cancellationToken);
+        var items = rows.Select(order => ToSummary(order, people[order.CommercialOwnerUserId],
+            order.ProductionOwnerUserId is { } ownerId ? people.GetValueOrDefault(ownerId) : null,
+            AllowedActions(order, currentUser))).ToArray();
+        return new ProductionOrderPageDto(items, page, pageSize, totalItems,
+            totalItems == 0 ? 0 : (int)Math.Ceiling(totalItems / (double)pageSize));
+    }
+
+    private IQueryable<ProductionOrder> FilterOrders(string? searchText, string? statusText,
+        bool assignedToMe, string statusGroup, CurrentUserInfo currentUser)
+    {
+        var permissions = currentUser.Permissions;
+        var canManage = Has(permissions, CommercialPermissionCodes.OrdersManage)
+            || Has(permissions, CommercialPermissionCodes.OrdersDelete) || Has(permissions, CommercialPermissionCodes.OrdersRestore);
+        var canViewProduction = Has(permissions, CommercialPermissionCodes.OrdersViewProduction);
+        var canReview = Has(permissions, CommercialPermissionCodes.OrdersReview);
+        var orders = dbContext.ProductionOrders.AsNoTracking();
+        if (!canManage)
+            orders = orders.Where(order => order.CommercialOwnerUserId == currentUser.Id
+                || (canReview && order.CurrentAssigneeUserId == currentUser.Id)
+                || (canViewProduction && (order.Status == ProductionOrderStatus.ReadyForProduction
+                    || order.Status == ProductionOrderStatus.InProduction
+                    || order.Status == ProductionOrderStatus.Completed || order.Status == ProductionOrderStatus.Cancelled)));
+        if (assignedToMe) orders = orders.Where(order => order.CurrentAssigneeUserId == currentUser.Id);
+        if (!string.IsNullOrWhiteSpace(searchText))
+        {
+            var search = searchText.Trim().ToLowerInvariant();
+            orders = orders.Where(order => (order.ClientName != null && order.ClientName.ToLower().Contains(search))
+                || (order.ProductName != null && order.ProductName.ToLower().Contains(search))
+                || (order.CustomerOrderNumber != null && order.CustomerOrderNumber.ToLower().Contains(search))
+                || order.Consecutive.ToString().Contains(search));
+        }
+        if (!string.IsNullOrWhiteSpace(statusText))
+        {
+            if (!TryParseStatus(statusText, out var status)) return orders.Where(order => false);
+            orders = orders.Where(order => order.Status == status);
+        }
+        if (statusGroup == "closed")
+            orders = orders.Where(order => order.Status == ProductionOrderStatus.Completed || order.Status == ProductionOrderStatus.Cancelled);
+        else if (statusGroup == "active")
+            orders = orders.Where(order => order.Status != ProductionOrderStatus.Completed && order.Status != ProductionOrderStatus.Cancelled);
+        else if (statusGroup != "all") return orders.Where(order => false);
+        return orders;
     }
 
     public async Task<ProductionOrderOperationResult> GetAsync(
@@ -440,7 +462,7 @@ public sealed class ProductionOrderService(
             return NotFound();
         }
 
-        if (order.Status != ProductionOrderStatus.Draft || !CanEditCommercial(order, currentUser))
+        if (order.RevisionNumber > 1 || order.Status != ProductionOrderStatus.Draft || !CanEditCommercial(order, currentUser))
         {
             return Forbidden("Solo el responsable puede descartar una OP que continúa en borrador comercial.");
         }
@@ -527,7 +549,7 @@ public sealed class ProductionOrderService(
         order.CurrentAssigneeUserId = reviewer.Id;
         order.ReviewSubmittedAt = now;
         Touch(order, currentUser.Id, now);
-        AddHistory(order, order.Status, currentUser.Id, $"Paquete documental enviado a revisión. Asignada a: {ReviewerName(reviewer)} ({reviewer.Id}). Responsable anterior: {previousReviewerUserId?.ToString() ?? "ninguno"}.", now);
+        AddHistory(order, order.Status, currentUser.Id, $"Versión {order.RevisionNumber}. Paquete documental enviado a revisión. Asignada a: {ReviewerName(reviewer)} ({reviewer.Id}). Responsable anterior: {previousReviewerUserId?.ToString() ?? "ninguno"}.", now);
         AddOutbox(order, "commercial-review-requested", reviewer.Id, currentUser.Id, null, now);
         AddAudit(order, currentUser.Id, "commercial.production_order.submitted_for_review", now, new { ReviewerUserId = reviewer.Id, PreviousReviewerUserId = previousReviewerUserId });
         return await SaveAsync(order, currentUser, cancellationToken);
@@ -554,10 +576,11 @@ public sealed class ProductionOrderService(
         return await SaveAsync(order, currentUser, cancellationToken);
     }
 
-    public async Task<ProductionOrderOperationResult> SubmitAsync(
+    private async Task<ProductionOrderOperationResult> ApproveExternalCoreAsync(
         Guid id,
         int version,
         string? customerOrderNumber,
+        ExternalProductionDelivery delivery,
         CancellationToken cancellationToken = default)
     {
         var currentUser = await RequireCurrentUserAsync(cancellationToken);
@@ -589,16 +612,17 @@ public sealed class ProductionOrderService(
 
         var now = timeProvider.GetUtcNow();
         order.CustomerOrderNumber = normalizedCustomerOrderNumber;
-        order.Status = ProductionOrderStatus.ReadyForProduction;
+        order.Status = ProductionOrderStatus.ExternalDeliveryPending;
         order.SubmittedAt = now;
-        order.CurrentAssigneeUserId = null;
+        order.CurrentAssigneeUserId = currentUser.Id;
         Touch(order, currentUser.Id, now);
-        AddHistory(order, order.Status, currentUser.Id, $"Número de pedido {normalizedCustomerOrderNumber} asignado. Paquete aprobado por la Auxiliar Comercial y enviado a Producción.", now);
-        AddAudit(order, currentUser.Id, "commercial.production_order.review_approved", now);
+        AddHistory(order, order.Status, currentUser.Id, $"Versión {order.RevisionNumber}. Pedido {normalizedCustomerOrderNumber}. Paquete aprobado para proveedor externo {ExternalProductionPackage.DestinationSummary(delivery.Recipient)}; envío pendiente de confirmación SMTP.", now);
+        dbContext.Add(delivery);
+        AddAudit(order, currentUser.Id, "commercial.production_order.review_approved", now, new { delivery.Id, delivery.Recipient });
         var seller = await dbContext.Users.Where(user => user.Id == order.CommercialOwnerUserId)
             .Select(user => user.FirstName + " " + user.LastName).SingleOrDefaultAsync(cancellationToken) ?? "";
         var registry = dbContext.Set<Portal.Domain.Commercial.Reports.ProductionOrderReportRecord>();
-        var historical = await registry.AsNoTracking().ToArrayAsync(cancellationToken);
+        var historical = await OpRegisterProjectionQuery.ActiveAsync(dbContext, cancellationToken, order.Id);
         var previous = historical.Select(record => (Record: record,
                 Data: JsonSerializer.Deserialize<Portal.Application.Commercial.Reports.OpRecordData>(record.DataJson)!))
             .Where(item => !item.Data.SupersededById.HasValue &&
@@ -832,7 +856,8 @@ public sealed class ProductionOrderService(
         }
 
         if (!Has(currentUser.Permissions, CommercialPermissionCodes.OrdersManage)
-            || order.Status is ProductionOrderStatus.Completed or ProductionOrderStatus.Cancelled)
+            || order.RevisionNumber > 1
+            || order.Status is ProductionOrderStatus.Completed or ProductionOrderStatus.Cancelled or ProductionOrderStatus.ExternalDeliveryPending or ProductionOrderStatus.ExternalProduction)
         {
             return Forbidden("La orden no puede anularse con el rol o estado actual.");
         }
@@ -870,7 +895,11 @@ public sealed class ProductionOrderService(
             return VersionConflict();
         }
         catch (DbUpdateException exception) when (exception.InnerException is Npgsql.PostgresException
-            { SqlState: "23505", ConstraintName: "IX_CommercialOpReportRecords_ProductionOrderId_OrderVersion" })
+            { SqlState: "23505", ConstraintName: "IX_CommercialOpReportRecords_ProductionOrderId_OrderVersion"
+                or "IX_CommercialOpReportRecords_RegistryId_RegistryVersion"
+                or "IX_CommercialExternalProductionDeliveries_ProductionOrderId"
+                or "IX_ExternalDelivery_Order_Revision"
+                or "IX_CommercialExternalProductionDeliveries_RequestKey" })
         {
             return VersionConflict();
         }
@@ -878,15 +907,26 @@ public sealed class ProductionOrderService(
         return Success(await ToDetailAsync(order, currentUser, cancellationToken));
     }
 
-    private async Task<ProductionOrder?> LoadOrderAsync(Guid id, CancellationToken cancellationToken) =>
-        await dbContext.Set<ProductionOrder>()
+    private async Task<ProductionOrder?> LoadOrderAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var query = dbContext.Set<ProductionOrder>()
+            .AsSplitQuery()
             .Include(order => order.Materials)
             .Include(order => order.PrintLines)
             .Include(order => order.Finishes)
             .Include(order => order.StatusHistory)
             .Include(order => order.Documents)
-            .Include(order => order.Imports)
-            .SingleOrDefaultAsync(order => order.Id == id, cancellationToken);
+            .Include(order => order.Imports);
+        if (!dbContext.Database.IsRelational() || dbContext.Database.CurrentTransaction is not null)
+            return await query.SingleOrDefaultAsync(order => order.Id == id, cancellationToken);
+        // Split collection reads must see the same aggregate version. End this
+        // short read transaction before business work; Version still protects
+        // the later write if another request changes the OP in the meantime.
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
+        var order = await query.SingleOrDefaultAsync(candidate => candidate.Id == id, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return order;
+    }
 
     private async Task<CurrentUserInfo> RequireCurrentUserAsync(CancellationToken cancellationToken) =>
         await currentUserService.GetCurrentAsync(cancellationToken)
@@ -894,6 +934,7 @@ public sealed class ProductionOrderService(
 
     private static bool CanView(ProductionOrder order, CurrentUserInfo user) =>
         Has(user.Permissions, CommercialPermissionCodes.OrdersManage)
+        || Has(user.Permissions, CommercialPermissionCodes.OrdersDelete) || Has(user.Permissions, CommercialPermissionCodes.OrdersRestore)
         || order.CommercialOwnerUserId == user.Id
         || (order.CurrentAssigneeUserId == user.Id && Has(user.Permissions, CommercialPermissionCodes.OrdersReview))
         || ((order.Status is ProductionOrderStatus.ReadyForProduction or ProductionOrderStatus.InProduction
@@ -929,7 +970,8 @@ public sealed class ProductionOrderService(
     {
         var actions = new List<string> { "view" };
         if (CanEditCommercial(order, user)) actions.Add("editCommercial");
-        if (order.Status == ProductionOrderStatus.Draft && CanEditCommercial(order, user)) actions.Add("discard");
+        if (order.RevisionNumber == 1 && order.Status == ProductionOrderStatus.Draft && CanEditCommercial(order, user)) actions.Add("discard");
+        if (CanCreateRevision(order, user)) actions.Add("createRevision");
         if (CanSubmitForReview(order, user)) actions.Add("submitForReview");
         if (CanReview(order, user))
         {
@@ -941,7 +983,7 @@ public sealed class ProductionOrderService(
         if (order.Status is ProductionOrderStatus.ReadyForProduction or ProductionOrderStatus.InProduction && CanEditProduction(order, user)) actions.Add("editProduction");
         if (order.Status == ProductionOrderStatus.InProduction
             && (Has(user.Permissions, CommercialPermissionCodes.OrdersComplete) || Has(user.Permissions, CommercialPermissionCodes.OrdersManage))) actions.Add("complete");
-        if (order.Status is not (ProductionOrderStatus.Completed or ProductionOrderStatus.Cancelled)
+        if (order.RevisionNumber == 1 && order.Status is not (ProductionOrderStatus.Completed or ProductionOrderStatus.Cancelled or ProductionOrderStatus.ExternalDeliveryPending or ProductionOrderStatus.ExternalProduction)
             && Has(user.Permissions, CommercialPermissionCodes.OrdersManage)) actions.Add("cancel");
         return actions;
     }
@@ -1209,7 +1251,7 @@ public sealed class ProductionOrderService(
         ProductionOrderId = order.Id,
         SourceDocumentId = document.Id,
         TemplateFingerprint = preview.TemplateFingerprint,
-        ImporterVersion = "1.0.0",
+        ImporterVersion = EmlazeQuotationImporter.Version,
         ExtractedDataJson = JsonSerializer.Serialize(new { Preview = preview, Selection = selection }),
         WarningsJson = JsonSerializer.Serialize(preview.Warnings),
         ImportedByUserId = userId,
@@ -1372,6 +1414,7 @@ public sealed class ProductionOrderService(
         {
             ["OrderCode"] = FormatCode(order),
             ["Status"] = StatusValue(order.Status),
+            ["RevisionNumber"] = order.RevisionNumber,
         };
         if (extra is not null)
         {
@@ -1444,7 +1487,7 @@ public sealed class ProductionOrderService(
             order.StatusHistory.Where(item => item.Status == ProductionOrderStatus.CorrectionRequired)
                 .OrderByDescending(item => item.OccurredAt).Select(item => item.Note).FirstOrDefault(),
             order.CreatedAt, order.UpdatedAt, order.SubmittedAt, order.ReviewSubmittedAt, order.ReviewReturnedAt, order.ProductionReceivedAt, order.CompletedAt,
-            AllowedActions(order, user));
+            AllowedActions(order, user)) { RevisionNumber = order.RevisionNumber, ExternalDelivery = await DeliveryInfoAsync(order, user, cancellationToken) };
     }
 
     private async Task<Dictionary<Guid, ProductionOrderPersonDto>> LoadPeopleAsync(IEnumerable<Guid?> ids, CancellationToken cancellationToken)
@@ -1459,7 +1502,7 @@ public sealed class ProductionOrderService(
     private static ProductionOrderSummaryDto ToSummary(ProductionOrder order, ProductionOrderPersonDto owner, ProductionOrderPersonDto? productionOwner, IReadOnlyList<string> actions) =>
         new(order.Id, FormatCode(order), StatusValue(order.Status), order.Version, order.CustomerOrderNumber, order.QuotationNumber, order.ClientName,
             order.ProductName, order.DeliveryDate, order.Quantity, order.Quantity * order.UnitValue, owner, productionOwner,
-            order.CreatedAt, order.UpdatedAt, actions);
+            order.CreatedAt, order.UpdatedAt, actions) { RevisionNumber = order.RevisionNumber };
 
     private static string FormatCode(ProductionOrder order) => $"OP-{order.CreatedAt.Year}-{order.Consecutive:00000}";
     private static string StatusValue(ProductionOrderStatus status) => status switch
@@ -1471,6 +1514,8 @@ public sealed class ProductionOrderService(
         ProductionOrderStatus.InProduction => "inProduction",
         ProductionOrderStatus.Completed => "completed",
         ProductionOrderStatus.Cancelled => "cancelled",
+        ProductionOrderStatus.ExternalDeliveryPending => "externalDeliveryPending",
+        ProductionOrderStatus.ExternalProduction => "externalProduction",
         _ => throw new ArgumentOutOfRangeException(nameof(status)),
     };
     private static string EnumValue<T>(T value) where T : struct, Enum => char.ToLowerInvariant(value.ToString()[0]) + value.ToString()[1..];

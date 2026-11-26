@@ -2,6 +2,8 @@ namespace Portal.Domain.Commercial.ProductionOrders;
 
 public static class CommercialPermissionCodes
 {
+    public const string OrdersDelete = "commercial.production_orders.delete";
+    public const string OrdersRestore = "commercial.production_orders.restore";
     public const string OrdersView = "commercial.production_orders.view";
     public const string OrdersCreate = "commercial.production_orders.create";
     public const string OrdersEditCommercial = "commercial.production_orders.edit_commercial";
@@ -27,8 +29,17 @@ public static class CommercialPermissionCodes
         OrdersEditProduction,
         OrdersComplete,
         OrdersManage,
+        OrdersDelete,
+        OrdersRestore,
         Reports.ReportPermissionCodes.View,
         Reports.ReportPermissionCodes.Edit,
         Reports.ReportPermissionCodes.Export,
+        Reports.ReportPermissionCodes.ViewAll,
+        Reports.ReportPermissionCodes.EditAll,
+        Reports.ReportPermissionCodes.ManageTargets,
+        Reports.ReportPermissionCodes.Delete,
+        Reports.ReportPermissionCodes.Restore,
+        Reports.ReportPermissionCodes.DeleteRows,
+        Reports.ReportPermissionCodes.RestoreRows,
     ]);
 }

@@ -9,6 +9,7 @@ export const orderStatusGroupOptions: Array<{ value: OrderStatusGroup; label: st
 ]
 
 export function normalizeOrderStatusGroup(value: unknown): OrderStatusGroup {
+  if (value === 'all') return 'all'
   if (value === 'active' || value === 'closed') return value
   if (value === 'completed' || value === 'cancelled') return 'closed'
   if (typeof value === 'string' && value.length > 0) return 'active'

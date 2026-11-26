@@ -1,5 +1,0 @@
-name: portal-libre-expresion-dev
-
-# Compatibilidad con los comandos Docker Compose actuales de DEV.
-include:
-  - path: deploy/dev/compose.yaml

@@ -1,11 +1,23 @@
 export interface ProductionOrderReviewer { id: string; name: string; secondaryLabel: string | null }
 
-export type ProductionOrderStatus = 'draft' | 'pendingCommercialReview' | 'correctionRequired' | 'readyForProduction' | 'inProduction' | 'completed' | 'cancelled'
-export type ProductionOrderAction = 'view' | 'editCommercial' | 'discard' | 'submitForReview' | 'approveReview' | 'returnForCorrection' | 'duplicate' | 'receive' | 'editProduction' | 'complete' | 'cancel'
+export type ProductionOrderStatus = 'draft' | 'pendingCommercialReview' | 'correctionRequired' | 'readyForProduction' | 'inProduction' | 'completed' | 'cancelled' | 'externalDeliveryPending' | 'externalProduction'
+
+export interface ExternalDeliveryInfo { id: string; recipient: string; recipients?: string[]; status: 'Pending' | 'Sending' | 'Sent' | 'Failed' | 'Uncertain'; attempts: number; createdAt: string; sentAt: string | null; lastError: string | null; canRetry: boolean }
+export interface ExternalDeliveryPreview { code: string; version: number; customerOrderNumber: string | null; subject: string; files: Array<{ name: string; type: string; size: number }>; notApplicable: string[]; totalBytes: number; maximumBytes: number; emailEnabled: boolean; missing: string[]; delivery: ExternalDeliveryInfo | null }
+export type ProductionOrderAction = 'view' | 'editCommercial' | 'discard' | 'submitForReview' | 'approveReview' | 'returnForCorrection' | 'duplicate' | 'receive' | 'editProduction' | 'complete' | 'cancel' | 'createRevision'
+
+export interface ProductionOrderRevision {
+  revisionNumber: number
+  approvedBy: string
+  approvedAt: string
+  delivery: ExternalDeliveryInfo
+  files: Array<{ id: string; name: string; type: string; size: number }>
+}
 
 export interface OrderPerson { id: string; name: string }
 
 export interface ProductionOrderSummary {
+  revisionNumber?: number
   id: string
   code: string
   status: ProductionOrderStatus
@@ -137,6 +149,8 @@ export interface OrderHistory {
 }
 
 export interface ProductionOrderDetail {
+  revisionNumber?: number
+  externalDelivery?: ExternalDeliveryInfo | null
   id: string
   code: string
   status: ProductionOrderStatus

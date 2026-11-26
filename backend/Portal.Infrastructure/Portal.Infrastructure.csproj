@@ -1,6 +1,12 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <EmbeddedResource Include="Commercial\ProductionOrders\Assets\Carlito-Regular.ttf" LogicalName="Portal.OrderFont" />
+    <EmbeddedResource Include="Commercial\ProductionOrders\Assets\OrderTemplate.json" LogicalName="Portal.OrderTemplate" />
+    <EmbeddedResource Include="Commercial\ProductionOrders\Assets\Carlito-Bold.ttf" LogicalName="Portal.OrderFontBold" />
+    <EmbeddedResource Include="Commercial\ProductionOrders\Assets\OrderLogo.png" LogicalName="Portal.OrderLogo" />
+    <EmbeddedResource Include="Commercial\ProductionOrders\Assets\carlito-OFL.txt" LogicalName="Portal.OrderCarlitoLicense" />
+    <EmbeddedResource Include="Commercial\ProductionOrders\Assets\bitstream-vera-license.txt" LogicalName="Portal.OrderFontLicense" />
     <ProjectReference Include="..\Portal.Application\Portal.Application.csproj" />
     <ProjectReference Include="..\Portal.Domain\Portal.Domain.csproj" />
   </ItemGroup>
@@ -29,7 +35,8 @@
     <PackageReference Include="NPOI" Version="2.7.5" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
     <PackageReference Include="UglyToad.PdfPig" Version="1.7.0-custom-5" />
-    <PackageReference Include="System.Security.Cryptography.Xml" Version="10.0.12" NoWarn="NU1510" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
+    <PackageReference Include="System.Security.Cryptography.Xml" Version="10.0.13" />
   </ItemGroup>
 
   <PropertyGroup>

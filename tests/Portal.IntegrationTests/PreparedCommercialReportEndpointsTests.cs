@@ -272,18 +272,7 @@ public sealed partial class CommercialProductionOrderEndpointsTests
         var subtotal = evaluator.Evaluate(sheet.GetRow(1).GetCell(7));
         Assert.True(subtotal is null || subtotal.CellType == CellType.Blank
             || subtotal.CellType == CellType.String && subtotal.StringValue.Length == 0);
-        var fulfillment = workbook.GetSheet("CUMPLIMIENTO");
-        Assert.NotNull(fulfillment);
-        var dependentFormulas = fulfillment.Cast<IRow>().SelectMany(r => r.Cells)
-            .Where(c => c.CellType == CellType.Formula && c.CellFormula.Contains("VENTAS", StringComparison.OrdinalIgnoreCase)).ToArray();
-        Assert.NotEmpty(dependentFormulas);
-        Assert.All(dependentFormulas, cell =>
-        {
-            var result = evaluator.Evaluate(cell);
-            Assert.True(result is null || result.CellType == CellType.Blank
-                || result.CellType == CellType.String && result.StringValue.Length == 0,
-                $"A dependent formula presented a determined total: {cell.CellFormula}");
-        });
+        Assert.Null(workbook.GetSheet("CUMPLIMIENTO")); Assert.Equal(1, workbook.NumberOfSheets);
     }
 
     [Fact]
@@ -875,6 +864,40 @@ public sealed partial class CommercialProductionOrderEndpointsTests
     }
 
     [Fact]
+    public async Task Historical_compact_import_preserves_reference_fields_and_full_template_reimport_is_idempotent()
+    {
+        await using var factory = new PortalApiFactory(); var admin = await SeedSuperadminAsync(factory);
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
+        await LoginAsync(client, admin.Document);
+        var data = PreparedOpData("0005300", "Referencia ficticia", historicalClient: "Cliente ficticio");
+        data.Cells[3] = data.Cells[14] = data.Cells[15] = "";
+        byte[] compact;
+        using (var book = new XSSFWorkbook())
+        {
+            var sheet = book.CreateSheet("Histórico ficticio");
+            var header = sheet.CreateRow(0);var row = sheet.CreateRow(1);var column = 0;
+            for (var i = 0; i < ReportExcel.OpHeaders.Length; i++)
+            {
+                if (i is 3 or 14 or 15) continue;
+                header.CreateCell(column).SetCellValue(ReportExcel.OpHeaders[i]);
+                row.CreateCell(column++).SetCellValue(data.Cells[i]);
+            }
+            using var output = new MemoryStream();book.Write(output, true);compact = output.ToArray();
+        }
+        var imported = await ReportFile(client, "/api/commercial/reports/ops/import", compact);
+        Assert.True(imported.IsSuccessStatusCode, await imported.Content.ReadAsStringAsync());
+        Assert.Equal(1, (await imported.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("imported").GetInt32());
+        var record = Assert.Single((await client.GetFromJsonAsync<OpRecordDto[]>("/api/commercial/reports/ops"))!);
+        Assert.Equal(data.Cells, record.Data.Cells);
+        var full = await ReportFile(client, "/api/commercial/reports/ops/import", PreparedOpsFile(data));
+        Assert.True(full.IsSuccessStatusCode, await full.Content.ReadAsStringAsync());
+        Assert.Equal(0, (await full.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("imported").GetInt32());
+        var preserved = Assert.Single((await client.GetFromJsonAsync<OpRecordDto[]>("/api/commercial/reports/ops"))!);
+        Assert.Equal(record.Id, preserved.Id);
+        Assert.Equal(data.Cells, preserved.Data.Cells);
+    }
+
+    [Fact]
     public async Task Historical_imports_preserve_row_multiplicity_and_updated_copies_only_add_new_rows()
     {
         await using var factory = new PortalApiFactory(); var admin = await SeedSuperadminAsync(factory);
@@ -965,7 +988,7 @@ public sealed partial class CommercialProductionOrderEndpointsTests
         var version = pending.GetProperty("version").GetInt32();
         var reviewerId = pending.GetProperty("reviewOwner").GetProperty("id").GetGuid();
         var dispatchResponse = await SendWithCsrfAsync(assistant, HttpMethod.Post,
-            $"/api/commercial/production-orders/{orderId}/submit", new { version, customerOrderNumber = "PED-5900" });
+            $"/api/commercial/production-orders/{orderId}/submit", new { version, customerOrderNumber = "PED-5900", supplierEmail = "supplier@example.test", requestKey = Guid.NewGuid() });
         Assert.True(dispatchResponse.IsSuccessStatusCode, await dispatchResponse.Content.ReadAsStringAsync());
         var originalRecord = Assert.Single((await assistant.GetFromJsonAsync<OpRecordDto[]>("/api/commercial/reports/ops"))!);
         var completedCells = originalRecord.Data.Cells.ToArray();
@@ -988,6 +1011,7 @@ public sealed partial class CommercialProductionOrderEndpointsTests
             // The application has no action to reopen an approved OP. This
             // synthetic fixture represents a later dispatch event of the same
             // order; the tested dispatch itself uses the real service endpoint.
+            db.RemoveRange(await db.Set<ExternalProductionDelivery>().Where(d => d.ProductionOrderId == orderId).ToArrayAsync());
             order.Status = ProductionOrderStatus.PendingCommercialReview;
             order.ReviewOwnerUserId = reviewerId;
             order.CurrentAssigneeUserId = reviewerId;
@@ -999,7 +1023,7 @@ public sealed partial class CommercialProductionOrderEndpointsTests
             await db.SaveChangesAsync();
         }
         var redispatchedResponse = await SendWithCsrfAsync(assistant, HttpMethod.Post,
-            $"/api/commercial/production-orders/{orderId}/submit", new { version, customerOrderNumber = "PED-5901" });
+            $"/api/commercial/production-orders/{orderId}/submit", new { version, customerOrderNumber = "PED-5901", supplierEmail = "supplier@example.test", requestKey = Guid.NewGuid() });
         Assert.True(redispatchedResponse.IsSuccessStatusCode, await redispatchedResponse.Content.ReadAsStringAsync());
         var latest = Assert.Single((await assistant.GetFromJsonAsync<OpRecordDto[]>("/api/commercial/reports/ops"))!);
         Assert.NotEqual(completed.Id, latest.Id);

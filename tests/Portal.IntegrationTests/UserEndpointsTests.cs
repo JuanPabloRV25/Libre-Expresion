@@ -15,7 +15,7 @@ using Portal.Infrastructure.Persistence.Seeding;
 
 namespace Portal.IntegrationTests;
 
-public sealed class UserEndpointsTests
+public sealed partial class UserEndpointsTests
 {
     private const string SuperadminPassword = "Superadmin!42";
     private const string LimitedPassword = "Limited!42";
@@ -131,6 +131,72 @@ public sealed class UserEndpointsTests
             (await response.Content.ReadFromJsonAsync<JsonElement>())
                 .GetProperty("code")
                 .GetString());
+    }
+
+    [Theory]
+    [InlineData("Agente Comercial", false)]
+    [InlineData("Auxiliar Comercial", false)]
+    [InlineData("Asistente Administrativo", false)]
+    [InlineData("Administrador", false)]
+    [InlineData("Superadmin", false)]
+    [InlineData("Agente Comercial", true)]
+    [InlineData("Auxiliar Comercial", true)]
+    [InlineData("Asistente Administrativo", true)]
+    [InlineData("Administrador", true)]
+    [InlineData("Superadmin", true)]
+    public async Task Administrator_can_assign_any_role_except_superadmin(string roleName, bool creating)
+    {
+        await using var factory = new PortalApiFactory();
+        await SeedSuperadminAsync(factory);
+        var actor = await CreatePermissionedUserAsync(factory,
+            [PermissionCodes.UsersAssignRoles, PermissionCodes.UsersCreate]);
+        Guid targetRoleId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var manager = scope.ServiceProvider.GetRequiredService<RoleManager<ApplicationRole>>();
+            var adminRole = await manager.FindByIdAsync(actor.RoleId.ToString());
+            adminRole!.Name = "Administrador";
+            Assert.True((await manager.UpdateAsync(adminRole)).Succeeded);
+            var role = await context.Roles.SingleOrDefaultAsync(candidate => candidate.Name == roleName);
+            if (role is null)
+            {
+                targetRoleId = await CreateRoleWithPermissionsAsync(factory,
+                    [Portal.Domain.Commercial.Reports.ReportPermissionCodes.View]);
+                role = await manager.FindByIdAsync(targetRoleId.ToString());
+                role!.Name = roleName;
+                Assert.True((await manager.UpdateAsync(role)).Succeeded);
+            }
+            targetRoleId = role.Id;
+        }
+
+        var target = await CreatePermissionedUserAsync(factory, []);
+        using var client = factory.CreateClient();
+        Assert.Equal(HttpStatusCode.OK,
+            (await LoginAsync(client, actor.Document, LimitedPassword)).StatusCode);
+        var response = creating
+            ? await SendWithCsrfAsync(client, HttpMethod.Post, "/api/users",
+                NewUserRequest($"7{Random.Shared.NextInt64(100000000, 999999999)}",
+                    $"admin-provision-{Guid.NewGuid():N}@example.test", null, [targetRoleId]))
+            : await SendWithCsrfAsync(client, HttpMethod.Put, $"/api/users/{target.Id}/roles",
+                new { roleIds = new[] { targetRoleId } });
+        if (roleName == DatabaseSeeder.SuperadminRoleName)
+        {
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Equal("role_assignment_forbidden",
+                (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        }
+        else
+        {
+            Assert.Equal(creating ? HttpStatusCode.Created : HttpStatusCode.OK, response.StatusCode);
+            if (!creating)
+            {
+                await using var scope = factory.Services.CreateAsyncScope();
+                var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                Assert.True(await context.Set<ApplicationUserRole>().AnyAsync(
+                    assignment => assignment.UserId == target.Id && assignment.RoleId == targetRoleId));
+            }
+        }
     }
 
     [Fact]

@@ -19,8 +19,15 @@ public static class ReportAmountPolicy
 
     public static SalesGroup Synchronize(SalesReportData data, PreparedReportData preparation, SalesGroup row, SalesGroup? previous = null)
     {
+        // A remisión is declared manually; it has no imported Manager amount to infer.
+        if (row.IsRemission) return row with { AmountMode = "remission", OpCount = Numbers(row.Op).Length };
         if (preparation.RuleVersion < 4) return row;
         var count = Numbers(row.Op).Length;
+        // A deliberate correction belongs to its saved OP set. Unrelated edits
+        // must never replace it with the repeated Manager total.
+        if (row.SaleCorrection && row.AmountMode == "corrected" && count == 1 &&
+            (previous is null || OpSet(previous.Op) == OpSet(row.Op)))
+            return row with { OpCount = count };
         var amounts = data.Details.Where(d => row.DetailIds.Contains(d.Id)).Select(d => d.RawAmount).Distinct().ToArray();
         decimal? sourceAmount = amounts.Length == 1 ? amounts[0] : null;
         var mode = count > 1 ? "manual" : count == 1 ? sourceAmount.HasValue ? "automatic" : "validation" : "legacy";
