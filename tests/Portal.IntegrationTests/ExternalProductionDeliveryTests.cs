@@ -142,6 +142,12 @@ public sealed partial class CommercialProductionOrderEndpointsTests
     {
         await using var factory = new PortalApiFactory(disableCommercialOutboxWorker: true);
         var (client, id, version) = await ExternalReview(factory, allFiles: true); using var owner = client;
+        await using (var setup = factory.Services.CreateAsyncScope())
+        {
+            var context = setup.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            (await context.ProductionOrders.SingleAsync(o => o.Id == id)).ClientNit = "000000012-3";
+            await context.SaveChangesAsync();
+        }
         var preview = await client.GetFromJsonAsync<ExternalDeliveryPreview>($"/api/commercial/production-orders/{id}/external-delivery/preview");
         Assert.Equal(5, preview!.Files.Length); Assert.Empty(preview.Missing); Assert.Empty(preview.NotApplicable);
         Assert.EndsWith(".xlsx", preview.Files[1].Name); Assert.Contains("Excel", preview.Files[1].Type);
@@ -168,7 +174,7 @@ public sealed partial class CommercialProductionOrderEndpointsTests
         Assert.Equal("Formato OP", sheet.SheetName);
         var formCells=sheet.Cast<IRow>().SelectMany(row=>row.Cells).ToArray();
         Assert.Contains(formCells,c=>c.CellType==CellType.String&&c.StringCellValue=="PED-EXTERNAL");
-        Assert.Contains(formCells,c=>c.CellType==CellType.String&&c.StringCellValue=="Cliente ficticio <prueba> & Bogotá");
+        Assert.Contains(formCells,c=>c.CellType==CellType.String&&c.StringCellValue=="Cliente ficticio <prueba> & Bogotá NIT 000000012-3");
         Assert.Contains(formCells,c=>c.CellType==CellType.Numeric&&DateUtil.IsCellDateFormatted(c)&&c.DateCellValue==new DateTime(2026,10,15));
         Assert.Contains(formCells,c=>c.CellType==CellType.String&&c.StringCellValue.Contains("FIN-OBSERVACIONES"));
         Assert.Contains("PDF y Excel", message.HtmlBody); Assert.Contains("PDF y Excel", message.TextBody);
@@ -181,7 +187,8 @@ public sealed partial class CommercialProductionOrderEndpointsTests
         using var pdf = PdfDocument.Open(message.Attachments[0].Bytes);
         var pdfText = string.Join("\n", pdf.GetPages().Select(page => page.Text));
         Assert.Contains("FIN-OBSERVACIONES", pdfText); Assert.Contains("Cartulina", pdfText); Assert.Contains("Troquelado", pdfText);
-        Assert.Contains("N° ORDEN DE PRODUCCIÓN:", pdfText); Assert.Contains("PED-EXTERNAL", pdfText); Assert.Contains("15/10/2026", pdfText);
+        Assert.Contains("PREFIJO - N° ORDEN DE PRODUCCIÓN", pdfText); Assert.Contains("PED-EXTERNAL", pdfText); Assert.Contains("15/10/2026", pdfText);
+        Assert.Contains("NIT 000000012-3", pdfText);
         Assert.True(pdf.NumberOfPages >= 1);
         await using var scope = factory.Services.CreateAsyncScope(); var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var delivery = Assert.Single(await db.Set<ExternalProductionDelivery>().ToArrayAsync());

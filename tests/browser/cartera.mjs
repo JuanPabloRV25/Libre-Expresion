@@ -97,19 +97,30 @@ async function scenario(width, role, grants, interactive) {
     if (path.endsWith('/communications/preview')) {
       const byAdvisor = url.searchParams.has('advisorId')
       return json({ requestId: byAdvisor ? 'advisor-mail' : 'customer-mail', target: byAdvisor ? advisor.name : 'Cliente Uno',
-        subject: byAdvisor ? 'Cartera por asesor' : 'Estado de cuenta', body: 'Adjuntamos el informe.',
-        attachment: byAdvisor ? 'Cartera por asesor.xlsx' : 'Estado de cuenta.xlsx', amounts: { count: 4, total: 400 } })
+        subject: byAdvisor ? 'Cartera por asesor' : 'Estado de cuenta',
+        body: byAdvisor ? 'Facturas con más de 30 días de mora.' : 'Te agradecemos gestionar el pago.',
+        attachment: byAdvisor ? 'Cartera por asesor.xlsx' : 'Estado de cuenta.xlsx', amounts: { count: 4, total: 400 },
+        savedRecipients: byAdvisor ? ['asesor@example.test', 'equipo@example.test'] : ['cliente@example.test', 'pagos@example.test'] })
+    }
+    if (path.endsWith('/communications/attachment')) {
+      downloads.push(url.searchParams)
+      return route.fulfill({ body: 'attachment', contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
     }
     if (path.endsWith('/communications')) {
       if (request.method() !== 'POST') return json(mail)
       assert.equal(request.headers()['x-xsrf-token'], 'cartera-token')
       const requestData = request.postData() ?? ''
       const advisorMail = requestData.includes('advisor-mail')
+      const copies = advisorMail ? ['admin@example.test'] : ['cobranza@example.test', 'contabilidad@example.test']
+      const additionalTo = advisorMail ? ['equipo@example.test'] : ['pagos@example.test']
       assert.match(requestData, advisorMail ? /jefe@example\.test/ : /cliente@example\.test/)
+      assert.ok(requestData.includes(JSON.stringify(copies)))
+      assert.ok(requestData.includes(JSON.stringify(additionalTo)))
+      assert.ok(!requestData.includes('quitar@example.test'))
       const record = { id: 'mail-' + mail.length, target: advisorMail ? advisor.name : 'Cliente Uno',
         subject: advisorMail ? 'Cartera por asesor' : 'Estado de cuenta', body: 'Adjuntamos el informe.',
-        to: advisorMail ? 'asesor@example.test' : 'cliente@example.test',
-        copy: advisorMail ? 'jefe@example.test' : null, status: 'Enviado', startedAt: cut.createdAt,
+        to: advisorMail ? 'asesor@example.test' : 'cliente@example.test', additionalTo,
+        copy: (advisorMail ? ['jefe@example.test', ...copies] : copies).join(', '), status: 'Enviado', startedAt: cut.createdAt,
         attachments: [{ name: advisorMail ? 'Cartera por asesor.xlsx' : 'Estado de cuenta.xlsx' }] }
       mail.unshift(record)
       return json(record)
@@ -204,7 +215,24 @@ async function scenario(width, role, grants, interactive) {
     await document.getByText('Llamada registrada', { exact: true }).waitFor()
     await document.getByRole('button', { name: 'Preparar correo', exact: true }).click()
     const composer = page.getByRole('dialog', { name: 'Preparar correo', exact: true })
-    await composer.getByLabel('Para', { exact: true }).fill('cliente@example.test')
+    await composer.getByLabel('Buscar correo', { exact: true }).fill('cliente@')
+    assert.equal(await composer.getByRole('button', { name: 'pagos@example.test', exact: true }).count(), 0)
+    await composer.getByRole('button', { name: 'cliente@example.test', exact: true }).click()
+    assert.equal(await composer.getByLabel('Para', { exact: true }).inputValue(), 'cliente@example.test')
+    await composer.getByRole('button', { name: 'Agregar destinatario', exact: true }).click()
+    await composer.getByLabel('Destinatario 2', { exact: true }).fill('temporal@example.test')
+    await composer.getByRole('button', { name: 'Quitar destinatario 2', exact: true }).click()
+    await composer.getByLabel('Buscar correo', { exact: true }).fill('pagos@')
+    await composer.getByRole('button', { name: 'pagos@example.test', exact: true }).click()
+    assert.equal(await composer.getByLabel('Destinatario 2', { exact: true }).inputValue(), 'pagos@example.test')
+    assert.match(await composer.getByLabel('Mensaje', { exact: true }).inputValue(), /gestionar el pago/)
+    await composer.getByRole('button', { name: 'Agregar copia', exact: true }).click()
+    await composer.getByLabel('Copia 1', { exact: true }).fill('cobranza@example.test')
+    await composer.getByRole('button', { name: 'Agregar copia', exact: true }).click()
+    await composer.getByLabel('Copia 2', { exact: true }).fill('quitar@example.test')
+    await composer.getByRole('button', { name: 'Quitar copia 2', exact: true }).click()
+    await composer.getByRole('button', { name: 'Agregar copia', exact: true }).click()
+    await composer.getByLabel('Copia 2', { exact: true }).fill('contabilidad@example.test')
     assert.equal(mail.length, 0)
     await composer.getByRole('button', { name: 'Enviar correo', exact: true }).click()
     await composer.getByText('Enviado', { exact: true }).waitFor()
@@ -213,11 +241,23 @@ async function scenario(width, role, grants, interactive) {
     await page.getByRole('button', { name: 'Resumen por asesor', exact: true }).click()
     await page.getByRole('button', { name: 'Preparar correo para Asesor Activo', exact: true }).click()
     await composer.getByLabel('Para', { exact: true }).fill('asesor@example.test')
+    assert.equal(await composer.getByRole('button', { name: 'pagos@example.test', exact: true }).count(), 0)
+    await composer.getByRole('button', { name: 'equipo@example.test', exact: true }).click()
+    assert.equal(await composer.getByLabel('Destinatario 2', { exact: true }).inputValue(), 'equipo@example.test')
     await composer.getByLabel('Copia a Jefe Comercial', { exact: true }).fill('jefe@example.test')
+    assert.equal(await composer.getByLabel('Copia 1', { exact: true }).count(), 0)
+    assert.match(await composer.getByLabel('Mensaje', { exact: true }).inputValue(), /más de 30 días/)
+    await composer.getByRole('button', { name: 'Agregar copia', exact: true }).click()
+    await composer.getByLabel('Copia 1', { exact: true }).fill('admin@example.test')
+    const attachedFile = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/communications/attachment'))
+    await Promise.all([page.waitForEvent('download'), composer.getByRole('button', { name: 'Descargar adjunto', exact: true }).click(), attachedFile])
+    assert.equal(downloads.at(-1).get('advisorId'), advisor.id)
     await composer.getByRole('button', { name: 'Enviar correo', exact: true }).click()
     await composer.getByText('Enviado', { exact: true }).waitFor()
     await composer.getByRole('button', { name: 'Cerrar', exact: true }).click()
-    await page.getByText('Cartera por asesor · Enviado', { exact: true }).waitFor()
+    await page.getByText('Cartera por asesor · Enviado', { exact: true }).click()
+    await page.getByText('jefe@example.test, admin@example.test', { exact: true }).waitFor()
+    await page.getByText(/asesor@example\.test, equipo@example\.test/).waitFor()
     await page.getByRole('link', { name: 'Indicadores', exact: true }).click()
     await page.getByRole('heading', { name: 'Indicadores de cartera', exact: true }).waitFor()
     await page.getByRole('link', { name: /Documentos vencidos.*11/ }).waitFor()

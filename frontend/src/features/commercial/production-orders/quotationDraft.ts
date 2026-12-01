@@ -16,6 +16,7 @@ export function commercialDraftFromQuotation(
   return {
     quotationNumber: preview.quotationNumber ?? '',
     clientName: preview.clientName ?? '',
+    clientNit: preview.clientNit ?? '',
     productName: item.productName ?? item.description,
     referenceNumber: extractInternalReference(item.description),
     quantity: option.quantity,

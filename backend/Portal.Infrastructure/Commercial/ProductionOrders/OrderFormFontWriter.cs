@@ -23,6 +23,15 @@ internal sealed class OrderFormFontWriter : ITokenWriter
 
     internal static byte[] FontBytes(bool heavy) => (heavy ? Bold.Value : Regular.Value).Bytes;
 
+    internal static double LabelWidth(string text, bool heavy)
+    {
+        var font = (heavy ? Bold.Value : Regular.Value).Font;
+        var advance = 0d;
+        foreach (var character in text.EnumerateRunes())
+            if (font.TryGetAdvanceWidth(character.Value, out var width)) advance += width;
+        return advance / font.GetUnitsPerEm();
+    }
+
     internal void AddText(PdfPageBuilder page, string text, decimal size, PdfPoint position,
         PdfDocumentBuilder.AddedFont slot, bool heavy)
     {

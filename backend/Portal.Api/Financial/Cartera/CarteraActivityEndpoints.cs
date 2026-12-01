@@ -29,6 +29,12 @@ internal static class CarteraActivityEndpoints
             activity.Communications(id, Offset(page), ct)).RequireAuthorization(CarteraPermissions.Communications);
         group.MapGet("/communications/preview", (Guid id, string? nit, Guid? advisorId, CarteraOperations activity,
             CancellationToken ct) => activity.Prepare(id, nit, advisorId, ct)).RequireAuthorization(CarteraPermissions.Communications);
+        group.MapGet("/communications/attachment", async (Guid id, string? nit, Guid? advisorId, CarteraOperations activity,
+            CancellationToken ct) =>
+        {
+            var file = await activity.DownloadAttachment(id, nit, advisorId, ct);
+            return Results.File(file.Bytes, file.ContentType, file.FileName);
+        }).RequireAuthorization(CarteraPermissions.Communications, CarteraPermissions.Export);
         group.MapPost("/communications", Send).RequireAuthorization(CarteraPermissions.Communications)
             .AddEndpointFilter<AntiforgeryEndpointFilter>();
     }

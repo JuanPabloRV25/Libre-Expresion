@@ -34,7 +34,7 @@ const emptyPrintLine = (): CommercialPrintLineInput => ({ product: '', inks: '',
 const emptyFinish = (): CommercialFinishInput => ({ specification: '', front: false, back: false, reserve: false })
 
 const form = reactive<CommercialOrderInput>({
-  quotationNumber: '', deliveryDate: null, clientName: '', productName: '', referenceNumber: '', clientPurchaseOrder: '',
+  quotationNumber: '', deliveryDate: null, clientName: '', clientNit: '', productName: '', referenceNumber: '', clientPurchaseOrder: '',
   quantity: null, unitValue: null, cityCountry: '', address: '', workType: 'unspecified', printColorProof: false, dieType: 'none',
   openSize: '', closedSize: '', observations: '', additionalSpecifications: '', receptionContact: '', deliveryAddress: '',
   receptionSchedule: '', partialDelivery: false, partialDeliveryQuantity: null, legalContractRequirements: '', dispatchDay: null,
@@ -49,7 +49,7 @@ function loadDetail(order: ProductionOrderDetail) {
   const c = order.commercial
   Object.assign(form, {
     version: order.version,
-    quotationNumber: c.quotationNumber ?? '', deliveryDate: c.deliveryDate, clientName: c.clientName ?? '', productName: c.productName ?? '',
+    quotationNumber: c.quotationNumber ?? '', deliveryDate: c.deliveryDate, clientName: c.clientName ?? '', clientNit: c.clientNit ?? '', productName: c.productName ?? '',
     referenceNumber: c.referenceNumber ?? '', clientPurchaseOrder: c.clientPurchaseOrder ?? '', quantity: c.quantity, unitValue: c.unitValue,
     cityCountry: c.cityCountry ?? '', address: c.address ?? '', workType: c.workType, printColorProof: c.printColorProof, dieType: c.dieType,
     openSize: c.openSize ?? '', closedSize: c.closedSize ?? '', observations: c.observations ?? '', additionalSpecifications: c.additionalSpecifications ?? '',
@@ -161,7 +161,7 @@ function quantity(value: number) { return formatNumber(value) }
       <div v-if="preview" class="panel quotation-preview-card">
         <p class="eyebrow">PASO 2 · PREVISUALIZACIÓN</p><h2>Selecciona la referencia y cantidad</h2>
         <p>Selecciona una referencia para preparar la OP. En este paso todavía no se creará ningún registro.</p>
-        <div class="quotation-meta"><span><small>Cotización</small><strong>{{ preview.quotationNumber || 'No identificada' }}</strong></span><span><small>Cliente</small><strong>{{ preview.clientName || 'Por completar' }}</strong></span><span><small>Formato</small><strong>{{ preview.format.toUpperCase() }}</strong></span></div>
+        <div class="quotation-meta"><span><small>Cotización</small><strong>{{ preview.quotationNumber || 'No identificada' }}</strong></span><span><small>Cliente</small><strong>{{ preview.clientName || 'Por completar' }}</strong></span><span v-if="preview.clientNit"><small>NIT del cliente</small><strong>{{ preview.clientNit }}</strong></span><span><small>Formato</small><strong>{{ preview.format.toUpperCase() }}</strong></span></div>
         <label>Producto<select v-model.number="selectedItem" @change="selectedOption = 0"><option v-for="item in preview.items" :key="item.index" :value="item.index">{{ item.productName || item.description }}</option></select></label>
         <label>Opción de cantidad<select v-model.number="selectedOption"><option v-for="(option, index) in preview.items[selectedItem]?.options || []" :key="index" :value="index">{{ quantity(option.quantity) }} unidades · {{ money(option.unitValue) }} c/u</option></select></label>
         <ul v-if="preview.warnings.length" class="quotation-warnings"><li v-for="warning in preview.warnings" :key="warning">{{ warning }}</li></ul>
@@ -195,6 +195,7 @@ function quantity(value: number) { return formatNumber(value) }
             <label><span class="field-label">Número de cotización</span><input v-model="form.quotationNumber" maxlength="100" /></label>
             <label><span class="field-label">Fecha de entrega <em>*</em></span><input v-model="form.deliveryDate" type="date" /></label>
             <label><span class="field-label">Nombre del cliente <em>*</em></span><input v-model="form.clientName" maxlength="180" /></label>
+            <label><span class="field-label">NIT del cliente</span><input v-model="form.clientNit" maxlength="24" placeholder="Número y dígito de verificación" /></label>
             <label><span class="field-label">Producto <em>*</em></span><input v-model="form.productName" maxlength="180" /></label>
             <label><span class="field-label">Orden de compra del cliente</span><input v-model="form.clientPurchaseOrder" maxlength="100" /></label>
             <label><span class="field-label">Cantidad ordenada <em>*</em></span><NumericInput v-model="form.quantity" min="0" step="0.01" /></label>

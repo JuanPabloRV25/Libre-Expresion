@@ -89,6 +89,7 @@ export const sidebarGroups: readonly SidebarGroup[] = [
     icon: 'reports',
     items: [
       { label: 'Cartera', to: '/financial/cartera', icon: 'reports', permission: 'financial.cartera.view' },
+      { label: 'Comisiones', to: '/financial/commissions', icon: 'reports', permission: 'financial.commissions.view' },
     ],
   },
 ]

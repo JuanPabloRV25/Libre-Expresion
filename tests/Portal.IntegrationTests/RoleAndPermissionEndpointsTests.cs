@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Portal.Domain.Permissions;
+using Portal.Domain.Financial.Cartera;
+using Portal.Domain.Financial.Commissions;
 using Portal.Domain.Commercial.ProductionOrders;
 using Portal.Infrastructure.Identity;
 using Portal.Infrastructure.Persistence;
@@ -67,9 +69,9 @@ public sealed class RoleAndPermissionEndpointsTests
         var catalogCodes = catalog.EnumerateArray()
             .Select(item => item.GetProperty("code").GetString())
             .ToArray();
-        Assert.Equal(PermissionCodes.All.Count + CommercialPermissionCodes.All.Count, catalogCodes.Length);
+        Assert.Equal(PermissionCodes.All.Count + CommercialPermissionCodes.All.Count + CarteraPermissions.All.Length + CommissionPermissions.All.Length, catalogCodes.Length);
         Assert.Equal(
-            PermissionCodes.All.Concat(CommercialPermissionCodes.All).Order(StringComparer.Ordinal),
+            PermissionCodes.All.Concat(CommercialPermissionCodes.All).Concat(CarteraPermissions.All).Concat(CommissionPermissions.All).Order(StringComparer.Ordinal),
             catalogCodes.Order(StringComparer.Ordinal));
 
         var createdResponse = await SendWithCsrfAsync(
@@ -206,7 +208,7 @@ public sealed class RoleAndPermissionEndpointsTests
             client,
             HttpMethod.Put,
             $"/api/roles/{systemRoleId}/permissions",
-            new { permissionCodes = PermissionCodes.All.Concat(CommercialPermissionCodes.All).SkipLast(1).ToArray() });
+            new { permissionCodes = PermissionCodes.All.Concat(CommercialPermissionCodes.All).Concat(CarteraPermissions.All).Concat(CommissionPermissions.All).SkipLast(1).ToArray() });
         Assert.Equal(HttpStatusCode.Conflict, removePermission.StatusCode);
 
         var duplicatePermissions = await SendWithCsrfAsync(
@@ -224,7 +226,7 @@ public sealed class RoleAndPermissionEndpointsTests
         await using var scope = factory.Services.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         Assert.Equal(
-            PermissionCodes.All.Count + CommercialPermissionCodes.All.Count,
+            PermissionCodes.All.Count + CommercialPermissionCodes.All.Count + CarteraPermissions.All.Length + CommissionPermissions.All.Length,
             await context.RolePermissions.CountAsync(
                 assignment => assignment.RoleId == systemRoleId));
     }

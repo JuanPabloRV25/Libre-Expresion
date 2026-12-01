@@ -33,6 +33,7 @@ import RmfcWorkspaceView from '../features/commercial/rmfc/RmfcWorkspaceView.vue
 import TraficoView from '../features/commercial/trafico/TraficoView.vue'
 import SalesControlView from '../features/commercial/sales-control/SalesControlView.vue'
 import SalesDashboardView from '../features/commercial/sales-dashboard/SalesDashboardView.vue'
+import CommissionsView from '../features/financial/commissions/CommissionsView.vue'
 import CarteraView from '../features/financial/cartera/CarteraView.vue'
 import CarteraMetricsView from '../features/financial/cartera/CarteraMetricsView.vue'
 
@@ -68,6 +69,7 @@ export const router = createRouter({
     { path: '/roles/:id/permissions', component: RolePermissionsView, meta: { requiresAuth: true, permission: 'roles.assign_permissions', title: 'Matriz de permisos' } },
     { path: '/permissions', component: PermissionsView, meta: { requiresAuth: true, permission: 'permissions.view', title: 'Permisos' } },
     { path: '/audit', component: AuditView, meta: { requiresAuth: true, permission: 'audit.view', title: 'Auditoría' } },
+    { path: '/financial/commissions', name: 'commissions', component: CommissionsView, meta: { requiresAuth: true, permission: 'financial.commissions.view', title: 'Comisiones' } },
     { path: '/financial/cartera', name: 'cartera', component: CarteraView, meta: { requiresAuth: true, permission: 'financial.cartera.view', title: 'Cartera' } },
     { path: '/financial/cartera/indicadores', name: 'cartera-metrics', component: CarteraMetricsView, meta: { requiresAuth: true, permission: 'financial.cartera.view', title: 'Indicadores de cartera' } },
     { path: '/financial/cartera/:cutId', name: 'cartera-cut', component: CarteraView, props: true, meta: { requiresAuth: true, permission: 'financial.cartera.view', title: 'Informe de cartera' } },

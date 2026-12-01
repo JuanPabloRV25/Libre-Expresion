@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Portal.Domain.Permissions;
+using Portal.Domain.Financial.Cartera;
+using Portal.Domain.Financial.Commissions;
 using Portal.Domain.Commercial.ProductionOrders;
 using Portal.Infrastructure.Identity;
 using Portal.Infrastructure.Persistence;
@@ -46,8 +48,8 @@ public sealed class AuthenticationEndpointsTests
             .ToArray();
 
         Assert.Equal(credentials.Document, profile.GetProperty("documentNumber").GetString());
-        Assert.Equal(PermissionCodes.All.Concat(CommercialPermissionCodes.All).Order(), permissions.Order());
-        Assert.Equal(PermissionCodes.All.Count + CommercialPermissionCodes.All.Count, permissions.Length);
+        Assert.Equal(PermissionCodes.All.Concat(CommercialPermissionCodes.All).Concat(CarteraPermissions.All).Concat(CommissionPermissions.All).Order(), permissions.Order());
+        Assert.Equal(PermissionCodes.All.Count + CommercialPermissionCodes.All.Count + CarteraPermissions.All.Length + CommissionPermissions.All.Length, permissions.Length);
         Assert.Contains("Superadmin", profile.GetProperty("roles").EnumerateArray().Select(item => item.GetString()));
     }
 

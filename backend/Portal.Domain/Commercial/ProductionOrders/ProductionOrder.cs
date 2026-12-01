@@ -41,6 +41,7 @@ public sealed class ProductionOrder
     public DateOnly? DeliveryDate { get; set; }
 
     public string? ClientName { get; set; }
+    public string? ClientNit { get; set; }
 
     public string? ProductName { get; set; }
 

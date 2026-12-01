@@ -78,6 +78,9 @@ public sealed partial class CommercialProductionOrderEndpointsTests
         var submitted = await SendWithCsrfAsync(client, HttpMethod.Post, $"/api/commercial/production-orders/{id}/submit", ExternalCommand(version, Guid.NewGuid()));
         Assert.Equal(HttpStatusCode.OK, submitted.StatusCode); Assert.True(await ExternalWorker(factory).ProcessOneAsync());
         var sent = Assert.Single(factory.EmailSender.Messages); var originalPdf = sent.Attachments[0].Bytes;
+        using var attachedWorkbook = new NPOI.XSSF.UserModel.XSSFWorkbook(new MemoryStream(sent.Attachments[1].Bytes));
+        Assert.Contains(attachedWorkbook.GetSheetAt(0).Cast<NPOI.SS.UserModel.IRow>().SelectMany(r => r.Cells),
+            c => c.CellType == NPOI.SS.UserModel.CellType.String && c.StringCellValue == "Version: 3");
         int persistedVersion;
         await using (var scope = factory.Services.CreateAsyncScope())
         {
@@ -91,6 +94,7 @@ public sealed partial class CommercialProductionOrderEndpointsTests
         using var approved = PdfDocument.Open(originalPdf); using var pdf = PdfDocument.Open(downloaded);
         Assert.Equal(approved.GetPages().Select(p => p.Text), pdf.GetPages().Select(p => p.Text));
         Assert.DoesNotContain("Paquete aprobado", pdf.GetPage(1).Text); Assert.Contains("PED-EXTERNAL", pdf.GetPage(1).Text);
+        Assert.Contains("Version: 3", approved.GetPage(1).Text);
         var excelResponse = await client.GetAsync($"/api/commercial/production-orders/{id}/excel");
         Assert.Equal(HttpStatusCode.OK, excelResponse.StatusCode);
         using var excel = new NPOI.XSSF.UserModel.XSSFWorkbook(new MemoryStream(await excelResponse.Content.ReadAsByteArrayAsync()));

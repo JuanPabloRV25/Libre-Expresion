@@ -29,8 +29,8 @@ onMounted(() => load())
     <details v-for="row in rows" :key="row.id" class="cartera-history">
       <summary>{{ row.subject }} · {{ row.status }}</summary>
       <dl class="cartera-form">
-        <div><dt>Para</dt><dd>{{ row.target }} · {{ row.to }}</dd></div>
-        <div v-if="row.copy"><dt>Copia</dt><dd>{{ row.copy }}</dd></div>
+        <div><dt>Para</dt><dd>{{ row.target }} · {{ [row.to, ...(row.additionalTo ?? [])].join(', ') }}</dd></div>
+        <div v-if="row.copy"><dt>Con copia</dt><dd>{{ row.copy }}</dd></div>
         <div><dt>Fecha</dt><dd>{{ activityDate(row.completedAt || row.startedAt) }}</dd></div>
         <div><dt>Adjuntos</dt><dd v-for="file in row.attachments" :key="file.name">{{ file.name }}</dd></div>
       </dl>

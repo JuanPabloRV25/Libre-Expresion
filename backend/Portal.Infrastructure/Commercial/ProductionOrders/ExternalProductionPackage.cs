@@ -73,7 +73,8 @@ public sealed class ExternalProductionPackage(IProductionOrderDocumentStorage st
         ["QualityApproved"]="Calidad aprobada", ["QualityNotes"]="Observaciones de calidad" };
     public static IEnumerable<(string Section, (string Label, string Value)[] Rows)> Sections(ExternalOrderSnapshot s, bool approved = true)
     {
-        (string, string)[] Fields(object data) => data.GetType().GetProperties().Where(p => p.Name is not ("Id" or "Position"))
+        (string, string)[] Fields(object data) => data.GetType().GetProperties()
+            .Where(p => p.Name is not ("Id" or "Position" or nameof(CommercialOrderDto.ClientNit)))
             .Select(p => (Labels.TryGetValue(p.Name, out var label) ? label : throw new InvalidOperationException("Missing PDF label: " + p.Name),
                 p.Name == "PartialDeliveryQuantity" && !s.Commercial.PartialDelivery ? "No aplica"
                     : p.Name == "DieType" && p.GetValue(data)?.ToString() == "new" ? "Nuevo" : Value(p.GetValue(data)))).ToArray();

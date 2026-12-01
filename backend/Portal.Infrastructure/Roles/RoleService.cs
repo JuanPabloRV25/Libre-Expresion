@@ -6,7 +6,6 @@ using Portal.Application.Identity;
 using Portal.Application.Roles;
 using Portal.Domain.Auditing;
 using Portal.Domain.Permissions;
-using Portal.Domain.Commercial.ProductionOrders;
 using Portal.Infrastructure.Identity;
 using Portal.Infrastructure.Persistence;
 
@@ -234,7 +233,7 @@ public sealed class RoleService(
 
         if (role.IsSystem
             && (!requestedCodes.ToHashSet(StringComparer.Ordinal)
-                .SetEquals(PermissionCodes.All.Concat(CommercialPermissionCodes.All))))
+                .SetEquals(PermissionCodes.Catalog)))
         {
             return Protected(
                 "El rol Superadmin debe conservar todos los permisos oficiales.");

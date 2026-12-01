@@ -11,6 +11,8 @@ public sealed class CarteraCommunicationConfiguration : IEntityTypeConfiguration
         entry.ToTable("FinancialCarteraCommunications");
         entry.HasKey(row => row.Id);
         entry.HasIndex(row => new { row.CutId, row.StartedAt });
+        entry.HasIndex(row => new { row.CustomerNit, row.Status });
+        entry.HasIndex(row => new { row.AdvisorId, row.Status });
         entry.HasOne<CarteraCut>().WithMany().HasForeignKey(row => row.CutId).OnDelete(DeleteBehavior.Restrict);
     }
 }

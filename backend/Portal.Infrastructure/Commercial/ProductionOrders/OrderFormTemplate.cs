@@ -17,6 +17,12 @@ internal static class OrderFormTemplate
     private sealed record Definition(double Width,double Height,Box[] Cells);
     private static readonly Definition Layout=JsonSerializer.Deserialize<Definition>(Resource("Portal.OrderTemplate"),new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
     internal const double PageWidth=595.2,PageHeight=841.8;
+    internal const double LogoLeft = 44.1, LogoRight = 80.5, LogoHeight = 32.6;
+    private static readonly CultureInfo FormCulture = CultureInfo.GetCultureInfo("es-CO");
+    private static readonly Regex Dimension = new(@"^\s*([0-9]+(?:[.,][0-9]+)?)\s*(mm|cm|m|pulg(?:adas)?|in)?\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex InkCounts = new(@"^\s*(?<front>[0-9]+)\s*[x×]\s*(?<back>[0-9]+)\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     internal static byte[] Resource(string name)
     {
         using var input=typeof(OrderFormTemplate).Assembly.GetManifestResourceStream(name)
@@ -33,11 +39,31 @@ internal static class OrderFormTemplate
     }
     private static string Normalize(string? text)=>string.Concat((text??"").Normalize(NormalizationForm.FormD)
         .Where(c=>CharUnicodeInfo.GetUnicodeCategory(c)!=UnicodeCategory.NonSpacingMark)).Trim().ToLowerInvariant();
-    private static string SizeLabel(string name,string dimensions,string? value)
+    private static string? DimensionsInMillimeters(string? value, int dimensionCount)
     {
-        var units=Regex.Matches(value??"", @"(?<![A-Za-z])(?:mm|cm|m|pulg(?:adas)?|in)(?![A-Za-z])",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)
-            .Select(m=>m.Value.ToLowerInvariant()).Distinct().ToArray();
-        return name+(units.Length==1?" ("+units[0]+")":"")+"\n"+dimensions;
+        if (string.IsNullOrWhiteSpace(value)) return value;
+        var parts = value.Split('x', 'X', '×');
+        if (parts.Length != dimensionCount) return value;
+        var matches = parts.Select(part => Dimension.Match(part)).ToArray();
+        if (matches.Any(m => !m.Success)) return value;
+
+        var units = matches.Select(m => m.Groups[2].Value.ToLowerInvariant()).ToArray();
+        var sharedUnit = units.SkipLast(1).All(u => u.Length == 0) ? units[^1] : "";
+        var converted = new string[parts.Length];
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var unit = units[i].Length == 0 ? sharedUnit : units[i];
+            var factor = unit switch
+            {
+                "mm" => 1m, "cm" => 10m, "m" => 1000m,
+                "pulg" or "pulgadas" or "in" => 25.4m, _ => 0m
+            };
+            if (factor == 0 || !decimal.TryParse(matches[i].Groups[1].Value.Replace(',', '.'),
+                    NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var length) || length > decimal.MaxValue / factor)
+                return value;
+            converted[i] = (length * factor).ToString("0.############################", FormCulture);
+        }
+        return string.Join(" x ", converted);
     }
     internal static List<Box> Populate(ExternalOrderSnapshot s)
     {
@@ -46,13 +72,12 @@ internal static class OrderFormTemplate
         {
             ["owner"]=s.CommercialOwner,["op"]=Number(c.CustomerOrderNumber),["quotation"]=c.QuotationNumber,
             ["requested"]=s.RequestedAt.HasValue?DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(s.RequestedAt.Value,TimeZoneInfo.FindSystemTimeZoneById("America/Bogota")).DateTime):null,
-            ["delivery"]=c.DeliveryDate,["client"]=c.ClientName,["product"]=c.ProductName,["reference"]=c.ReferenceNumber,
+            ["delivery"]=c.DeliveryDate,["client"]=ProductionOrderTaxId.Display(c.ClientName,c.ClientNit),["product"]=c.ProductName,["reference"]=c.ReferenceNumber,
             ["purchase"]=c.ClientPurchaseOrder,["city"]=c.CityCountry,["address"]=c.Address,
             ["quantity"]=c.Quantity,["unit"]=c.UnitValue,["total"]=c.TotalValue,
             ["new"]=c.WorkType=="new",["repeat"]=c.WorkType=="repeat",["change"]=c.WorkType=="change",["replacement"]=c.WorkType=="replacement",
             ["proofYes"]=c.PrintColorProof,["proofNo"]=!c.PrintColorProof,["dieExisting"]=c.DieType=="existing",["dieNew"]=c.DieType=="new",
-            ["observations"]=c.Observations,["open"]=c.OpenSize,["closed"]=c.ClosedSize,
-            ["openLabel"]=SizeLabel("TAMAÑO ABIERTO","LARGO X ANCHO",c.OpenSize),["closedLabel"]=SizeLabel("TAMAÑO CERRADO","LARGO X ANCHO X ALTO",c.ClosedSize),
+            ["observations"]=c.Observations,["open"]=DimensionsInMillimeters(c.OpenSize,2),["closed"]=DimensionsInMillimeters(c.ClosedSize,3),
             ["dieCode"]=p.DieNumber,["reception"]=c.ReceptionContact,["deliveryAddress"]=c.DeliveryAddress,["schedule"]=c.ReceptionSchedule,
             ["legal"]=c.LegalContractRequirements,["dispatch"]=c.DispatchDay,
             ["partialYes"]=c.PartialDelivery,["partialNo"]=!c.PartialDelivery,["partialQuantity"]=c.PartialDelivery?c.PartialDeliveryQuantity:null,
@@ -66,7 +91,7 @@ internal static class OrderFormTemplate
         var glue=Normalize(p.GlueType);
         var glues=new Dictionary<string,string[]>
         {
-            ["glueLinear"]=["lineal","pega lineal"],["glueSingle"]=["sola","pega sola","pega de solapa"],
+            ["glueLinear"]=["lineal","pega lineal"],["glueSingle"]=["sola","pega sola","solapa","pega solapa","pega de solapa"],
             ["glueAutomatic"]=["automatica","pega automatica","pega autom."],
             ["glueFour"]=["cuatro puntas","pega cuatro puntas"],["glueFold"]=["plegado"]
         };
@@ -80,37 +105,47 @@ internal static class OrderFormTemplate
         for(var i=0;i<s.PrintLines.Length;i++)
         {
             var l=s.PrintLines[i];
-            foreach(var (k,value) in new (string,object?)[]{("product",l.Product),("machine",l.Machine),("mounting",l.Mounting),("inks",l.Inks),
+            var inkCounts = InkCounts.Match(l.Inks ?? "");
+            v[$"print.{i}.inks"] = inkCounts.Success ? inkCounts.Groups["front"].Value : l.Inks;
+            if (inkCounts.Success)
+            {
+                v[$"print.{i}.inkSeparator"] = "X";
+                v[$"print.{i}.inkExtra"] = inkCounts.Groups["back"].Value;
+            }
+            foreach(var (k,value) in new (string,object?)[]{("product",l.Product),("machine",l.Machine),("mounting",l.Mounting),
                 ("process",string.Join("\n",new[]{l.Process,l.Specials}.Where(x=>!string.IsNullOrWhiteSpace(x)).Distinct())),("shots",l.ShotsToProcess)})v[$"print.{i}.{k}"]=value;
         }
         for(var i=0;i<s.Finishes.Length;i++)
         {var f=s.Finishes[i];v[$"finish.{i}.specification"]=f.Specification;v[$"finish.{i}.front"]=f.Front;v[$"finish.{i}.back"]=f.Back;v[$"finish.{i}.reserve"]=f.Reserve;}
         var boxes=Layout.Cells.ToList();
-        var extra=Math.Max(0,Math.Max(s.Materials.Length,s.PrintLines.Length)-4);
-        var extraFinish=Math.Max(0,s.Finishes.Length-3);
-        if(extra>0)
+        AddRows(boxes, s.Finishes.Length, 3, "finish");
+        AddRows(boxes, Math.Max(s.Materials.Length, s.PrintLines.Length), 4, "material", "print");
+        return boxes.Select(b => b with { Value = v.GetValueOrDefault(b.Key) }).ToList();
+    }
+
+    private static void AddRows(List<Box> boxes, int count, int formRows, params string[] groups)
+    {
+        if (count <= formRows) return;
+        var last = boxes.Where(b => groups.Any(g => b.Key.StartsWith($"{g}.{formRows - 1}.", StringComparison.Ordinal))).ToArray();
+        var rowHeight = last[0].H;
+        var bottom = last[0].Y + rowHeight;
+        var extraHeight = (count - formRows) * rowHeight;
+        for (var i = 0; i < boxes.Count; i++)
         {
-            var last=Layout.Cells.Where(b=>b.Key.StartsWith("material.3.")||b.Key.StartsWith("print.3.")).ToArray();
-            for(var i=0;i<extra;i++)foreach(var b in last)boxes.Add(b with{Y=458.42+22.7*i,H=22.7,Key=b.Key.Replace(".3.","."+(i+4)+".")});
+            var box = boxes[i];
+            if (box.Y >= bottom - .01)
+                boxes[i] = box with { Y = box.Y + extraHeight };
+            else if ((box.Kind == "outline" || box.Key == "dieCode") && Math.Abs(box.Y + box.H - bottom) < .01)
+                boxes[i] = box with { H = box.H + extraHeight };
         }
-        if(extraFinish>0)
-        {
-            var last=Layout.Cells.Where(b=>b.Key.StartsWith("finish.2.")).ToArray();
-            for(var i=0;i<extraFinish;i++)foreach(var b in last)boxes.Add(b with{Y=549.41+20.2*i,H=20.2,Key=b.Key.Replace(".2.","."+(i+3)+".")});
-        }
-        return boxes.Select(b=>
-        {
-            var y=b.Y;var h=b.H;
-            if(!b.Key.StartsWith("material.")&&!b.Key.StartsWith("print.")&&b.Y>=458.42)y+=extra*22.7;
-            if(!b.Key.StartsWith("finish.")&&b.Y>=549.41)y+=extraFinish*20.2;
-            if(b.Y==488.79&&b.H>50&&b.X>=285.89)h+=extraFinish*20.2;
-            return b with{Y=y,H=h,Value=v.GetValueOrDefault(b.Key)};
-        }).ToList();
+        for (var row = formRows; row < count; row++)
+            foreach (var box in last)
+                boxes.Add(box with { Y = bottom + (row - formRows) * rowHeight, Key = box.Key.Replace($".{formRows - 1}.", $".{row}.") });
     }
     internal static string Display(object? value,string key)=>value switch
     {
         null=>"",bool mark=>mark?"☑":"☐",DateOnly date=>date.ToString("d/M/yyyy",CultureInfo.InvariantCulture),
-        decimal n=>(key=="total"?"$ ":"")+n.ToString("#,##0.########",CultureInfo.GetCultureInfo("es-CO")),_=>value.ToString()??""
+        decimal n=>(key=="total"?"$ ":"")+n.ToString("#,##0.########",FormCulture),_=>value.ToString()??""
     };
     internal static XSSFWorkbook Build(ExternalOrderSnapshot snapshot,bool approved)
     {
@@ -133,11 +168,20 @@ internal static class OrderFormTemplate
             if(!styles.TryGetValue(styleKey,out var style))
             {
                 var s=(XSSFCellStyle)book.CreateCellStyle();var font=(XSSFFont)book.CreateFont();font.FontName=b.Kind=="check"?"Segoe UI Symbol":"Calibri";
-                var size=b.Size;
-                if(b.Key.Length==0&&b.Text.Contains('\n'))
-                {var lines=b.Text.Split('\n');size=Math.Min(size,(b.H-1)/(lines.Length*1.2));}
+                var size = b.Size;
+                if (b.Key.Length == 0 && b.Text.Length > 0)
+                {
+                    // Excel pads the contents of the merged cell. Fit the explicit
+                    // lines to the usable space before enabling its line wrapping.
+                    var lines = b.Text.Split('\n');
+                    var labelWidth = lines.Max(line => OrderFormFontWriter.LabelWidth(line, b.Bold));
+                    var availableWidth = (b.W - 8) * (b.Text.StartsWith("NOTA:", StringComparison.Ordinal) ? .66 : .75);
+                    if (labelWidth > 0) size = Math.Min(size, availableWidth / labelWidth);
+                    size = Math.Min(size, (b.H - 2) / (lines.Length * 1.4));
+                    size = Math.Max(1, Math.Floor(size * 10) / 10);
+                }
                 font.FontHeightInPoints=b.Kind=="check"?10:size;font.IsBold=b.Bold;font.SetColor(new XSSFColor{RGB=Convert.FromHexString(b.Color)});s.SetFont(font);
-                s.WrapText=b.Key.Length>0||b.Text.Contains('\n')||b.Text.StartsWith("NOTA:");s.ShrinkToFit=!s.WrapText;
+                s.WrapText = b.Key.Length > 0 || b.Text.Contains('\n');
                 s.VerticalAlignment=VerticalAlignment.Center;s.Alignment=b.Align=="right"?HorizontalAlignment.Right:b.Align=="left"?HorizontalAlignment.Left:HorizontalAlignment.Center;
                 s.SetFillForegroundColor(new XSSFColor{RGB=Convert.FromHexString(b.Fill)});s.FillPattern=FillPattern.SolidForeground;
                 if(b.Border)s.BorderTop=s.BorderBottom=s.BorderLeft=s.BorderRight=BorderStyle.Thin;
@@ -160,19 +204,19 @@ internal static class OrderFormTemplate
             {
                 if(r!=r1&&r!=r2&&col!=c1&&col!=c2)continue;
                 var cell=sheet.GetRow(r).GetCell(col)??sheet.GetRow(r).CreateCell(col);var style=book.CreateCellStyle();style.CloneStyleFrom(cell.CellStyle);
-                if(r==r1)style.BorderTop=BorderStyle.Thin;if(r==r2)style.BorderBottom=BorderStyle.Thin;
-                if(col==c1)style.BorderLeft=BorderStyle.Thin;if(col==c2)style.BorderRight=BorderStyle.Thin;cell.CellStyle=style;
+                if(r==r1)style.BorderTop=BorderStyle.Medium;if(r==r2)style.BorderBottom=BorderStyle.Medium;
+                if(col==c1)style.BorderLeft=BorderStyle.Medium;if(col==c2)style.BorderRight=BorderStyle.Medium;cell.CellStyle=style;
             }
         }
         var drawing=sheet.CreateDrawingPatriarch();var anchor=book.GetCreationHelper().CreateClientAnchor();
-        anchor.Col1=Enumerable.Range(0,xs.Length-1).Last(i=>xs[i]<=44.8);anchor.Col2=Enumerable.Range(0,xs.Length-1).Last(i=>xs[i]<=82.6);
-        anchor.Dx1=(int)((44.8-xs[anchor.Col1])*12700);anchor.Dx2=(int)((82.6-xs[anchor.Col2])*12700);
-        anchor.Row1=0;anchor.Row2=Index(ys,60);
+        anchor.Col1=Enumerable.Range(0,xs.Length-1).Last(i=>xs[i]<=LogoLeft);anchor.Col2=Enumerable.Range(0,xs.Length-1).Last(i=>xs[i]<=LogoRight);
+        anchor.Dx1=(int)((LogoLeft-xs[anchor.Col1])*12700);anchor.Dx2=(int)((LogoRight-xs[anchor.Col2])*12700);
+        anchor.Row1=0;anchor.Row2=Index(ys,boxes.Single(b=>b.Kind=="logo").Y+LogoHeight);
         drawing.CreatePicture(anchor,book.AddPicture(Resource("Portal.OrderLogo"),PictureType.PNG));
         sheet.DisplayGridlines=false;sheet.PrintSetup.PaperSize=9;sheet.PrintSetup.Landscape=false;sheet.FitToPage=true;
         sheet.PrintSetup.FitWidth=1;sheet.PrintSetup.FitHeight=1;
-        sheet.SetMargin(MarginType.LeftMargin,26/72d);sheet.SetMargin(MarginType.RightMargin,(PageWidth-570.59)/72);
-        sheet.SetMargin(MarginType.TopMargin,26/72d);sheet.SetMargin(MarginType.BottomMargin,(PageHeight-755)/72);
+        sheet.SetMargin(MarginType.LeftMargin,xs[0]/72);sheet.SetMargin(MarginType.RightMargin,(PageWidth-xs[^1])/72);
+        sheet.SetMargin(MarginType.TopMargin,ys[0]/72);sheet.SetMargin(MarginType.BottomMargin,(PageHeight-Layout.Cells.Max(b=>b.Y+b.H))/72);
         book.SetPrintArea(0,0,xs.Length-2,0,ys.Length-2);
         return book;
     }

@@ -9,7 +9,7 @@ namespace Portal.Infrastructure.Commercial.ProductionOrders;
 
 public sealed partial class EmlazeQuotationImporter : IQuotationImporter
 {
-    internal const string Version = "1.1.0";
+    internal const string Version = "1.2.0";
 
     public async Task<QuotationPreviewResult> PreviewAsync(UploadedFileCommand file, CancellationToken cancellationToken = default)
     {
@@ -73,8 +73,12 @@ public sealed partial class EmlazeQuotationImporter : IQuotationImporter
         if (pdfItems is { Count: > 0 }) WarnAboutReferenceCount(lines, items.Count, warnings);
         var fingerprintSource = $"{format}|quotation|items|description|quantity|unit|net";
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fingerprintSource))).ToLowerInvariant();
+        var clientNit = clientName is null ? null : ProductionOrderTaxId.ReadQuotationClient(lines, attentionIndex);
         return new QuotationPreviewResult(true, new QuotationPreviewDto(
-            fileName, format, fingerprint, quotationNumber, clientName, city, address, items, warnings));
+            fileName, format, fingerprint, quotationNumber, clientName, city, address, items, warnings)
+        {
+            ClientNit = clientNit
+        });
     }
 
     private static List<QuotationItemDto> ParseItems(IReadOnlyList<string> lines)

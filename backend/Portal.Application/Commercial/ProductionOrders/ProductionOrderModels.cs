@@ -66,7 +66,10 @@ public sealed record CommercialOrderDto(
     string? LegalContractRequirements,
     DateOnly? DispatchDay,
     string QualityCertificateMode,
-    string TechnicalSheetMode);
+    string TechnicalSheetMode)
+{
+    public string? ClientNit { get; init; }
+}
 
 public sealed record ProductionOrderDataDto(
     DateOnly? PlanningDate,
@@ -250,7 +253,10 @@ public sealed record SaveCommercialOrderCommand(
     string? TechnicalSheetMode,
     IReadOnlyList<CommercialMaterialInput>? Materials,
     IReadOnlyList<CommercialPrintLineInput>? PrintLines,
-    IReadOnlyList<CommercialFinishInput>? Finishes);
+    IReadOnlyList<CommercialFinishInput>? Finishes)
+{
+    public string? ClientNit { get; init; }
+}
 
 public sealed record ProductionMaterialInput(
     Guid Id,
@@ -350,7 +356,10 @@ public sealed record QuotationPreviewDto(
     string? CityCountry,
     string? Address,
     IReadOnlyList<QuotationItemDto> Items,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings)
+{
+    public string? ClientNit { get; init; }
+}
 
 public sealed record QuotationPreviewResult(
     bool Success,

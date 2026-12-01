@@ -36,6 +36,7 @@ public sealed class QuotationMagazineImporterTests
         var preview = result.Preview!;
         Assert.Equal("99999-4", preview.QuotationNumber);
         Assert.Equal("CLIENTE FICTICIO SAS", preview.ClientName);
+        Assert.Equal("000000000", preview.ClientNit);
         Assert.Equal("CIUDAD FICTICIA", preview.CityCountry);
         Assert.Equal("CALLE FICTICIA 123", preview.Address);
         var item = Assert.Single(preview.Items);
@@ -46,6 +47,35 @@ public sealed class QuotationMagazineImporterTests
         Assert.DoesNotContain("Observaciones Generales", item.Description);
         Assert.DoesNotContain("Condiciones comerciales", item.Description);
         Assert.Empty(preview.Warnings);
+    }
+
+    [Theory]
+    [InlineData("pdf")]
+    [InlineData("xlsx")]
+    [InlineData("xls")]
+    public async Task Quotation_reads_the_customer_tax_id_and_check_digit_without_using_the_issuer(string format)
+    {
+        var bytes = Fixture(format, clientNit: "000.000.012 - 3", includeIssuerNit: true);
+        await using var stream = new MemoryStream(bytes);
+        var result = await new EmlazeQuotationImporter().PreviewAsync(new("Ficticia." + format, "application/octet-stream", bytes.Length, stream));
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.Equal("000000012-3", result.Preview!.ClientNit);
+        Assert.Equal("CLIENTE FICTICIO SAS", result.Preview.ClientName);
+        Assert.Equal(4, Assert.Single(result.Preview.Items).Options.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Quotation_leaves_the_tax_id_unset_when_the_customer_header_is_missing_or_ambiguous(bool ambiguous)
+    {
+        var cells = FixtureCells("REVISTAS", clientNit: ambiguous ? "000000012-3" : null, includeIssuerNit: true);
+        if (ambiguous) cells = cells.Append((40d, 724d, "NIT: 000000019-4")).ToArray();
+        var bytes = Pdf(cells);
+        await using var stream = new MemoryStream(bytes);
+        var result = await new EmlazeQuotationImporter().PreviewAsync(new("Ficticia.pdf", "application/pdf", bytes.Length, stream));
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.Null(result.Preview!.ClientNit);
     }
 
     [Fact]
@@ -134,9 +164,9 @@ public sealed class QuotationMagazineImporterTests
         Assert.False(result.Success); Assert.Equal(expected, result.ErrorCode);
     }
 
-    internal static byte[] Fixture(string format = "pdf", string label = "REVISTAS")
+    internal static byte[] Fixture(string format = "pdf", string label = "REVISTAS", string? clientNit = "000000000", bool includeIssuerNit = false)
     {
-        var cells = FixtureCells(label);
+        var cells = FixtureCells(label, clientNit: clientNit, includeIssuerNit: includeIssuerNit);
         if (format == "pdf") return Pdf(cells);
         using IWorkbook workbook = format == "xls" ? new HSSFWorkbook() : new XSSFWorkbook();
         var sheet = workbook.CreateSheet("Cotizacion");
@@ -145,13 +175,14 @@ public sealed class QuotationMagazineImporterTests
         using var buffer = new MemoryStream(); workbook.Write(buffer, leaveOpen: true); return buffer.ToArray();
     }
 
-    private static (double X, double Y, string Text)[] FixtureCells(string label, bool includeFooter = true)
+    private static (double X, double Y, string Text)[] FixtureCells(string label, bool includeFooter = true,
+        string? clientNit = "000000000", bool includeIssuerNit = false)
     {
         var values = new List<(double, double, string)>
         {
             (350, 800, "Cotizacion N° 99999-4"), (350, 780, "Referencia: REVISTA FICTICIA"),
             (40, 760, "CLIENTE FICTICIO SAS"), (350, 760, "Fecha: Noviembre 01, 2026"),
-            (40, 745, "Atn: COMPRAS"), (40, 730, "NIT: 000000000"), (350, 730, "Validez: 30 dias"),
+            (40, 745, "Atn: COMPRAS"), (350, 730, "Validez: 30 dias"),
             (40, 715, "CALLE FICTICIA 123"), (350, 700, "Tiempo de entrega:"), (40, 685, "CIUDAD FICTICIA"),
             (40, 500, "Items Descripcion Opc. Cantidad Vr_Unidad Vr_Neto IVA Vr_Total"),
             (40, 480, "1 " + label + " : CUBIERTA A COLOR EN PAPEL FICTICIO -"), (310, 480, "1.000 $ 100 $ 100.000 $ 19.000 $ 119.000"),
@@ -159,6 +190,8 @@ public sealed class QuotationMagazineImporterTests
             (55, 435, "TAMANO CERRADO 20 X 28 CMS."), (310, 420, "3.000 $ 80 $ 240.000 $ 45.600 $ 285.600"),
             (310, 390, "4.000 $ 70 $ 280.000 $ 53.200 $ 333.200"),
         };
+        if (clientNit is not null) values.Add((40, 730, "NIT: " + clientNit));
+        if (includeIssuerNit) values.Add((40, 815, "NIT DEL EMISOR: 000000099-8"));
         if (includeFooter) values.AddRange([(40, 350, "Observaciones Generales:"), (40, 335, "No es descripcion ni una opcion: 5.000 $ 60 $ 300.000"),
             (40, 300, "Condiciones comerciales:"), (40, 285, "No es otro producto.")]);
         return values.ToArray();

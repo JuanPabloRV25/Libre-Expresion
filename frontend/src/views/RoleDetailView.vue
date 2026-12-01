@@ -6,6 +6,7 @@ import StatusBadge from '../components/StatusBadge.vue'
 import { ApiError } from '../api/httpClient'
 import { rolesService, type ApiRole } from '../services/rolesService'
 import { useAuthStore } from '../stores/auth'
+import { permissionModuleName } from '../services/permissionsService'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -17,6 +18,11 @@ const permissionNames: Record<string, string> = {
   'users.assign_roles': 'Asignar roles a usuarios', 'users.reset_password': 'Restablecer contraseñas',
   'roles.view': 'Ver roles', 'roles.create': 'Crear roles', 'roles.edit': 'Editar roles', 'roles.activate': 'Activar o inactivar roles',
   'roles.assign_permissions': 'Asignar permisos a roles', 'permissions.view': 'Ver permisos', 'audit.view': 'Ver auditoría',
+  'financial.commissions.view': 'Consultar comisiones',
+  'financial.commissions.prepare': 'Cargar y preparar comisiones',
+  'financial.commissions.rules': 'Configurar metas y tablas de comisión',
+  'financial.commissions.approve': 'Aprobar liquidaciones de comisión',
+  'financial.commissions.export': 'Descargar liquidaciones de comisión',
 }
 const permissionName = (code: string) => permissionNames[code] ?? 'Acción autorizada'
 const moduleNames: Record<string, string> = {
@@ -24,7 +30,9 @@ const moduleNames: Record<string, string> = {
 }
 const visiblePermissionCount = computed(() => (role.value?.permissionCodes ?? []).filter((code) => !code.startsWith('audit.')).length)
 const groupedPermissions = computed(() => (role.value?.permissionCodes ?? []).filter((code) => !code.startsWith('audit.')).reduce<Record<string, { code: string; name: string }[]>>((groups, code) => {
-  const module = moduleNames[code.split('.')[0] ?? ''] ?? 'Otras acciones'
+  const key = code.slice(0, code.lastIndexOf('.'))
+  const label = permissionModuleName(key)
+  const module = moduleNames[key] ?? (label === key ? 'Otras acciones' : label)
   ;(groups[module] ??= []).push({ code, name: permissionName(code) })
   return groups
 }, {}))

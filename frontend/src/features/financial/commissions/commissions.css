@@ -1,0 +1,98 @@
+.commissions {
+  --commission-border: #dbe1e9;
+  --commission-muted: #526078;
+  display: grid;
+  gap: 1rem;
+}
+
+.commission-toolbar,
+.commission-inline,
+.commission-actions,
+.commission-tabs {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+
+.commission-toolbar > span,
+.commission-actions > span { align-self: center; }
+
+.commission-card,
+.commission-rule,
+.commission-totals > div {
+  background: #fff;
+  border: 1px solid var(--commission-border);
+  border-radius: .75rem;
+  padding: 1rem;
+  min-width: 0;
+}
+
+.commission-card h2, .commission-dialog h2 { margin: 0 0 .8rem; font-size: 1.12rem; }
+.commission-card summary { cursor: pointer; font-weight: 650; }
+.commission-card summary span { margin-left: .35rem; color: var(--commission-muted); }
+.commission-card[open] > :nth-child(2) { margin-top: .9rem; }
+.commission-card > .commission-toolbar + .commission-table,
+.commission-rule-table, .commission-table + .commission-actions { margin-top: .8rem; }
+
+.commission-status {
+  display: inline-flex;
+  background: #e9edf3;
+  color: #26374f;
+  border-radius: 1.5rem;
+  padding: .4rem .75rem;
+  font-size: .9rem;
+}
+.commission-status[data-status="Aprobada"] { background: #e0f3e8; color: #165139; }
+.commission-status[data-status="En revisión"] { background: #fff1d3; color: #654600; }
+.commission-error, .commission-negative { color: #a22129; }
+.commission-error { border-left: 3px solid #a22129; padding: .45rem .75rem; background: #fff3f3; }
+.commission-muted, .commissions small { color: var(--commission-muted); }
+.commissions small { display: block; margin-top: .25rem; overflow-wrap: anywhere; }
+
+.commission-totals,
+.commission-summary,
+.commission-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .75rem; }
+.commission-totals span { display: block; color: var(--commission-muted); margin-bottom: .35rem; }
+.commission-totals strong { font-size: 1.24rem; font-variant-numeric: tabular-nums; }
+
+.commission-form { display: grid; gap: .85rem; }
+.commissions label { display: grid; gap: .35rem; font-weight: 600; min-width: 0; }
+.commissions label.commission-check { display: flex; align-items: center; gap: .5rem; }
+.commissions input:not([type="checkbox"]),
+.commissions select,
+.commissions textarea {
+  width: 100%;
+  min-height: 2.3rem;
+  padding: .4rem .55rem;
+  border: 1px solid #adb9cb;
+  border-radius: .4rem;
+  color: #15243d;
+  background: #fff;
+}
+.commission-files { display: grid; gap: .45rem; }
+.commission-table { overflow-x: auto; min-width: 0; }
+.commission-table table { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; }
+.commission-table th,
+.commission-table td { padding: .6rem .65rem; border-bottom: 1px solid var(--commission-border); vertical-align: top; }
+.commission-table th { background: #eff3f8; color: #26374f; font-size: .85rem; white-space: nowrap; }
+.commission-rule-table input[type="number"] { min-width: 4.2rem; }
+.commission-rule-table td:first-child input { min-width: 8rem; }
+.commission-rule-table td:last-child { min-width: 7rem; }
+.commission-rule > .commission-actions { margin-top: .8rem; }
+.commission-tabs button[aria-pressed="true"] { background: #e5eefb; color: #1d4b8c; }
+.commission-link { background: none; border: 0; text-align: left; text-decoration: underline; color: #1d4b8c; cursor: pointer; }
+
+.commission-dialog {
+  max-inline-size: min(45rem, calc(100% - 1.5rem));
+  max-block-size: calc(100% - 2rem);
+  overflow: auto;
+  border: 1px solid #adb9cb;
+  border-radius: .8rem;
+  padding: 1.3rem;
+  color: #15243d;
+}
+.commission-dialog::backdrop { background: rgb(16 30 50 / 50%); }
+.commission-dialog > .button { margin-top: .8rem; }
+.commission-summary dt { color: var(--commission-muted); }
+.commission-summary dd { margin: .1rem 0 0; font-weight: 630; }

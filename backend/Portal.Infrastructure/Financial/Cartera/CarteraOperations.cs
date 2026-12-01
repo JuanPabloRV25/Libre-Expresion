@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Mail;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using MailKit.Net.Smtp;
 using Microsoft.EntityFrameworkCore;
@@ -20,10 +21,30 @@ public sealed class CarteraOperations(ApplicationDbContext db, CarteraService cu
     private const string Sent = "Enviado";
     private const string Sending = "Enviando";
     private const string Unknown = "Por verificar";
+    private const int MaxBodyLength = 6000;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public async Task<CarteraPreparedEmail> Prepare(Guid id, string? nit, Guid? advisorId, CancellationToken ct) =>
-        (await SelectMail(id, nit, advisorId, ct)).Preview;
+    public async Task<CarteraPreparedEmail> Prepare(Guid id, string? nit, Guid? advisorId, CancellationToken ct)
+    {
+        var (preview, _, _) = await SelectMail(id, nit, advisorId, ct);
+        return preview with { SavedRecipients = await SavedRecipients(nit, advisorId, ct) };
+    }
+
+    private async Task<string[]> SavedRecipients(string? nit, Guid? advisorId, CancellationToken ct)
+    {
+        var sent = db.Set<CarteraCommunication>().AsNoTracking().Where(row => row.Status == Sent);
+        var scoped = nit is not null ? sent.Where(row => row.CustomerNit == nit) : sent.Where(row => row.AdvisorId == advisorId);
+        var history = await scoped.OrderByDescending(row => row.CompletedAt).ThenByDescending(row => row.Id)
+            .Select(row => new { row.To, row.AdditionalToJson }).ToArrayAsync(ct);
+        return history.SelectMany(row => ReadAdditionalTo(row.AdditionalToJson).Prepend(row.To))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    public async Task<EmailAttachment> DownloadAttachment(Guid id, string? nit, Guid? advisorId, CancellationToken ct)
+    {
+        var (preview, date, rows) = await SelectMail(id, nit, advisorId, ct);
+        return ExportAttachment(preview.Attachment, date, rows, advisorId.HasValue);
+    }
 
     public async Task<CarteraMailEntry> Send(Guid id, Guid actor, CarteraSendEmail request, EmailAttachment? pdf,
         CancellationToken ct)
@@ -34,27 +55,32 @@ public sealed class CarteraOperations(ApplicationDbContext db, CarteraService cu
         if (!settings.Value.Enabled)
             throw new CarteraValidationException("El correo del portal no está habilitado.", 503);
         var to = Address(request.To, "el destinatario");
-        if (request.AdvisorId is null && !string.IsNullOrWhiteSpace(request.Copy))
-            throw new CarteraValidationException("El estado de cuenta se envía a un solo destinatario.");
-        var copy = request.AdvisorId is null ? null : Address(request.Copy, "la copia");
-        if (string.Equals(to, copy, StringComparison.OrdinalIgnoreCase))
-            throw new CarteraValidationException("El destinatario y la copia deben ser distintos.");
+        var additionalTo = (request.AdditionalTo ?? []).Select(value => Address(value, "las direcciones de Para")).ToArray();
+        var copies = new List<string>();
+        if (request.AdvisorId.HasValue || !string.IsNullOrWhiteSpace(request.Copy))
+            copies.Add(Address(request.Copy, request.AdvisorId.HasValue ? "la copia a Jefe Comercial" : "la copia"));
+        foreach (var additional in request.Copies ?? [])
+            copies.Add(Address(additional, "las direcciones en copia"));
+        var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { to };
+        if (additionalTo.Concat(copies).Any(address => !unique.Add(address)))
+            throw new CarteraValidationException("Las direcciones de Para y de las copias deben ser distintas.");
         var subject = request.Subject?.Trim() ?? "";
         var body = request.Body?.Trim() ?? "";
-        if (subject.Length is 0 or > 200 || subject.Any(char.IsControl) || body.Length is 0 or > 6000 ||
+        if (subject.Length is 0 or > 200 || subject.Any(char.IsControl) || body.Length is 0 or > MaxBodyLength ||
             body.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t')))
             throw new CarteraValidationException("Revisa el asunto y el mensaje.");
         if (pdf is not null && request.AdvisorId is null)
             throw new CarteraValidationException("El PDF de Manager corresponde al correo por asesor.");
 
         var (preview, date, rows) = await SelectMail(id, request.Nit, request.AdvisorId, ct);
-        var excel = new EmailAttachment(preview.Attachment,
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", CarteraExcel.Export(
-                request.AdvisorId.HasValue ? "Cartera por asesor" : "Estado de cuenta", date, rows, false));
+        var excel = ExportAttachment(preview.Attachment, date, rows, request.AdvisorId.HasValue);
         EmailAttachment[] attachments = pdf is null ? [excel] : [excel, pdf];
         var delivery = new CarteraCommunication
         {
-            Id = request.RequestId, CutId = id, ActorId = actor, Target = preview.Target, To = to, Copy = copy,
+            Id = request.RequestId, CutId = id, ActorId = actor, Target = preview.Target, To = to,
+            CustomerNit = request.Nit, AdvisorId = request.AdvisorId,
+            AdditionalToJson = additionalTo.Length == 0 ? null : JsonSerializer.Serialize(additionalTo, Json),
+            Copy = copies.Count == 0 ? null : string.Join(", ", copies),
             Subject = subject, Body = body, Status = Sending, StartedAt = clock.GetUtcNow(),
             AttachmentsJson = JsonSerializer.Serialize(attachments.Select(file => new CarteraMailAttachment(
                 file.FileName, Convert.ToHexStringLower(SHA256.HashData(file.Bytes)))), Json),
@@ -74,7 +100,7 @@ public sealed class CarteraOperations(ApplicationDbContext db, CarteraService cu
             await sender.SendAsync(new EmailMessage(to, subject,
                 "<div style=\"white-space:pre-wrap\">" + WebUtility.HtmlEncode(body) + "</div>", body)
             {
-                Cc = copy is null ? [] : [copy], Attachments = attachments,
+                AdditionalTo = additionalTo, Cc = copies, Attachments = attachments,
                 MessageId = $"cartera.{delivery.Id:N}@{settings.Value.FromAddress.Split('@').Last()}",
             }, timeout.Token);
             delivery.Status = Sent;
@@ -172,17 +198,50 @@ public sealed class CarteraOperations(ApplicationDbContext db, CarteraService cu
             throw new CarteraValidationException("Selecciona un cliente o un asesor.");
         var report = await Report(id, ct);
         var rows = nit is not null ? CarteraReports.ForClient(report.Rows, nit).ToArray()
-            : CarteraReports.ForAdvisor(report.Rows, advisorId!.Value).ToArray();
+            : report.Rows.Where(row => row.AdvisorId == advisorId).ToArray();
         if (rows.Length == 0)
-            throw new CarteraValidationException(nit is null ? "El asesor no tiene documentos con 30 días o más en este corte."
+            throw new CarteraValidationException(nit is null ? "El asesor no tiene documentos en este corte."
                 : "El cliente no tiene documentos en este corte.");
-        var title = nit is null ? "Cartera por asesor" : "Estado de cuenta";
+        var title = AttachmentTitle(nit is null);
         var target = nit is null ? rows[0].Advisor ?? "Asesor" : rows[0].Client;
         var date = report.Cut.CutDate;
+        var reportName = nit is null ? "la cartera por asesor" : "el estado de cuenta";
+        var greeting = $"Buen día, {target}.\n\nAdjuntamos {reportName} con corte al {date:dd/MM/yyyy}.";
+        const string closing = "\n\nCordial saludo,\nCartera";
+        var reminder = nit is null ? AdvisorReminder(rows, MaxBodyLength - greeting.Length - closing.Length)
+            : rows.Any(row => row.Age > 0)
+                ? "\n\nTe agradecemos gestionar el pago de las facturas vencidas que figuran en el estado de cuenta."
+                : "";
         return (new(Guid.NewGuid(), target, $"{title} al {date:dd/MM/yyyy}",
-            $"Buen día, {target}.\n\nAdjuntamos el {title.ToLowerInvariant()} con corte al {date:dd/MM/yyyy}.\n\nCordial saludo,\nCartera",
+            greeting + reminder + closing,
             $"{title} {date:yyyy-MM-dd}.xlsx", CarteraTotal.From(rows)), date, rows);
     }
+
+    private static string AdvisorReminder(IEnumerable<CarteraRow> rows, int available)
+    {
+        var invoices = rows.Where(row => row.Age > CarteraReports.MinimumAdvisorAge)
+            .GroupBy(row => (row.Company, row.DocumentClass, row.DocumentType, row.Number, row.Nit))
+            .Select(group => (group.Key.Number, Age: group.Max(row => row.Age))).ToArray();
+        if (invoices.Length == 0) return "";
+
+        var message = new StringBuilder($"\n\nFacturas con más de 30 días de mora ({invoices.Length}):");
+        for (var i = 0; i < invoices.Length; i++)
+        {
+            var (number, age) = invoices[i];
+            var line = $"\n- {number} ({age} días)";
+            var overflow = $"\nFacturas adicionales en el adjunto ({invoices.Length - i}). Filtra la columna Edad por más de 30 días.";
+            if (message.Length + line.Length + (i < invoices.Length - 1 ? overflow.Length : 0) > available)
+                return message.Append(overflow).ToString();
+            message.Append(line);
+        }
+        return message.ToString();
+    }
+
+    private static string AttachmentTitle(bool advisor) => advisor ? "Cartera por asesor" : "Estado de cuenta";
+
+    private static EmailAttachment ExportAttachment(string fileName, DateOnly date, CarteraRow[] rows, bool advisor) =>
+        new(fileName, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            CarteraExcel.Export(AttachmentTitle(advisor), date, rows, includeSummary: false));
 
     private async Task<CarteraCutReport> Report(Guid id, CancellationToken ct) =>
         await cuts.Get(id, ct) ?? throw new CarteraValidationException("Corte no encontrado.", 404);
@@ -197,7 +256,10 @@ public sealed class CarteraOperations(ApplicationDbContext db, CarteraService cu
     private CarteraMailEntry MailEntry(CarteraCommunication item) => new(item.Id, item.Target, item.To, item.Copy, item.Subject,
         item.Body, JsonSerializer.Deserialize<CarteraMailAttachment[]>(item.AttachmentsJson, Json) ?? [],
         item.Status == Sending && clock.GetUtcNow() - item.StartedAt > TimeSpan.FromMinutes(2) ? Unknown : item.Status,
-        item.StartedAt, item.CompletedAt);
+        item.StartedAt, item.CompletedAt, ReadAdditionalTo(item.AdditionalToJson));
+
+    private static string[] ReadAdditionalTo(string? json) =>
+        json is null ? [] : JsonSerializer.Deserialize<string[]>(json, Json) ?? [];
 
     private static string Address(string? raw, string field)
     {

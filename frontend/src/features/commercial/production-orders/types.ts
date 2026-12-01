@@ -41,6 +41,7 @@ export interface CommercialOrderData {
   quotationNumber: string | null
   deliveryDate: string | null
   clientName: string | null
+  clientNit?: string | null
   productName: string | null
   referenceNumber: string | null
   clientPurchaseOrder: string | null
@@ -198,6 +199,7 @@ export interface CommercialOrderInput {
   quotationNumber: string
   deliveryDate: string | null
   clientName: string
+  clientNit?: string
   productName: string
   referenceNumber: string
   clientPurchaseOrder: string
@@ -262,6 +264,7 @@ export interface QuotationPreview {
   templateFingerprint: string
   quotationNumber: string | null
   clientName: string | null
+  clientNit?: string | null
   cityCountry: string | null
   address: string | null
   items: QuotationItem[]

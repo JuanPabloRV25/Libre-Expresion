@@ -1,3 +1,7 @@
+using Portal.Domain.Commercial.ProductionOrders;
+using Portal.Domain.Financial.Cartera;
+using Portal.Domain.Financial.Commissions;
+
 namespace Portal.Domain.Permissions;
 
 public static class PermissionCodes
@@ -44,4 +48,7 @@ public static class PermissionCodes
         PermissionsView,
         AuditView,
     ]);
+
+    public static IReadOnlyList<string> Catalog { get; } = Array.AsReadOnly<string>(
+        [.. All, .. CommercialPermissionCodes.All, .. CarteraPermissions.All, .. CommissionPermissions.All]);
 }

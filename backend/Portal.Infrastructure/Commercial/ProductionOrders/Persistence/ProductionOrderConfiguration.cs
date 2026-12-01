@@ -26,6 +26,7 @@ internal sealed class ProductionOrderConfiguration : IEntityTypeConfiguration<Pr
         builder.Property(order => order.DesignApplicability).HasConversion<string>().HasMaxLength(30).IsRequired();
         builder.Property(order => order.DeliveryDate).HasColumnType("date");
         Text(builder, order => order.ClientName, 180);
+        Text(builder, order => order.ClientNit, 24);
         Text(builder, order => order.ProductName, 180);
         Text(builder, order => order.ReferenceNumber, 100);
         Text(builder, order => order.ClientPurchaseOrder, 100);

@@ -18,8 +18,8 @@ using Portal.Api.Roles;
 using Portal.Api.Users;
 using Portal.Domain.Permissions;
 using Portal.Domain.Commercial.ProductionOrders;
-using Portal.Domain.Financial.Cartera;
 using Portal.Api.Financial.Cartera;
+using Portal.Api.Financial.Commissions;
 using Portal.Infrastructure;
 using Portal.Infrastructure.Persistence;
 using Portal.Infrastructure.Persistence.Seeding;
@@ -166,7 +166,7 @@ builder.Services.Configure<FormOptions>(options =>
     options.MultipartBodyLengthLimit = 26L * 1024 * 1024);
 builder.Services.AddAuthorization(options =>
 {
-    foreach (var permissionCode in PermissionCodes.All.Concat(CommercialPermissionCodes.All).Concat(CarteraPermissions.All))
+    foreach (var permissionCode in PermissionCodes.Catalog)
     {
         options.AddPolicy(
             permissionCode,
@@ -287,6 +287,19 @@ if (string.Equals(portalOperation, "optimize-commercial-storage", StringComparis
     if (await db.OpReportRecords.AnyAsync(record => record.ProjectionVersion != 1))
         throw new InvalidOperationException("The historical OP projection is incomplete.");
     Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { operation = portalOperation, register, reports }));
+    return;
+}
+
+if (portalOperation == "migrate-financial-cartera-recipients")
+{
+    if (!app.Environment.IsDevelopment()) throw new InvalidOperationException("Cartera recipients migration requires Development.");
+    await using var scope = app.Services.CreateAsyncScope();
+    var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+    const string expected = "20261127170000_AddCarteraMailRecipients";
+    var pending = (await db.Database.GetPendingMigrationsAsync()).ToArray();
+    if (pending.Any(id => id != expected)) throw new InvalidOperationException("Unexpected pending migrations; review the delivery scope.");
+    if (pending.Length > 0) await db.Database.MigrateAsync();
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { migration = expected, applied = pending.Length }));
     return;
 }
 
@@ -461,6 +474,7 @@ app.MapAuthEndpoints();
 app.MapAreaEndpoints();
 app.MapCommercialProductionOrderEndpoints();
 app.MapCarteraEndpoints();
+app.MapCommissionEndpoints();
 Portal.Api.Commercial.Reports.ReportEndpoints.MapCommercialReportEndpoints(app);
 Portal.Api.Commercial.Reports.CommercialTrashEndpoints.MapCommercialTrashEndpoints(app);
 Portal.Api.Commercial.Reports.ReportJobEndpoints.MapReportJobEndpoints(app);

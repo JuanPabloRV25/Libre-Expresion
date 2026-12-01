@@ -73,6 +73,9 @@
 .cartera-form > button { justify-self: start; }
 .cartera-history { padding: .65rem .8rem; border: 1px solid var(--line); border-radius: .6rem; }
 .cartera-history summary { cursor: pointer; font-weight: 600; }
+.cartera-recipient-search { margin-top: .65rem; }
+.cartera-recipient-list { display: grid; gap: .5rem; max-height: 12rem; overflow: auto; margin: .65rem 0 0; padding: 0; list-style: none; }
+.cartera-recipient-list button { text-align: left; overflow-wrap: anywhere; }
 .cartera-mail-message { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cartera-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .8rem; }
 .cartera-metrics .cartera-surface { display: grid; gap: .3rem; }

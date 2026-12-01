@@ -11,7 +11,7 @@ internal static class OrderFormPdf
         var builder=new PdfDocumentBuilder();var regular=builder.AddTrueTypeFont(OrderFormTemplate.Resource("Portal.OrderFont"));
         var bold=builder.AddTrueTypeFont(OrderFormTemplate.Resource("Portal.OrderFontBold"));var page=builder.AddPage(OrderFormTemplate.PageWidth,OrderFormTemplate.PageHeight);
         var boxes=OrderFormTemplate.Populate(snapshot);
-        foreach(var key in boxes.Where(b=>b.Kind=="text"&&b.Key.Length>0&&b.Value is string&&b.Key is not ("openLabel" or "closedLabel")).OrderBy(b=>b.Y).Select(b=>b.Key).ToArray())
+        foreach(var key in boxes.Where(b=>b.Kind=="text"&&b.Key.Length>0&&b.Value is string).OrderBy(b=>b.Y).Select(b=>b.Key).ToArray())
         {
             var b=boxes.Single(x=>x.Key==key);var text=OrderFormTemplate.Display(b.Value,b.Key);var line="";var count=0;
             double Measure(string value){var letters=page.MeasureText(value,(decimal)b.Size,new PdfPoint(0,0),b.Bold?bold:regular);return letters.Count==0?0:(double)letters.Max(l=>l.GlyphRectangle.Right);}
@@ -70,10 +70,14 @@ internal static class OrderFormPdf
             var y=b.Y-pageOffset;var bottom=height-y-b.H;
             if(b.Kind!="outline"&&b.Fill!="FFFFFF")
             {var rgb=Convert.FromHexString(b.Fill);page.SetTextAndFillColor(rgb[0],rgb[1],rgb[2]);page.DrawRectangle(new PdfPoint(b.X,bottom),(decimal)b.W,(decimal)b.H,0,fill:true);}
-            if(b.Border){page.SetStrokeColor(0,0,0);page.DrawRectangle(new PdfPoint(b.X,bottom),(decimal)b.W,(decimal)b.H,.45m);}
+            if(b.Border){page.SetStrokeColor(0,0,0);page.DrawRectangle(new PdfPoint(b.X,bottom),(decimal)b.W,(decimal)b.H,b.Kind=="outline"?1.1m:.5m);}
             if(b.Kind=="outline")return;
             if(b.Kind=="logo")
-            {page.AddPng(OrderFormTemplate.Resource("Portal.OrderLogo"),new PdfRectangle(44.8,height-y-33.5,82.6,height-y+.4));return;}
+            {
+                page.AddPng(OrderFormTemplate.Resource("Portal.OrderLogo"), new PdfRectangle(
+                    OrderFormTemplate.LogoLeft,height-y-OrderFormTemplate.LogoHeight,OrderFormTemplate.LogoRight,height-y));
+                return;
+            }
             if(b.Kind=="check")
             {
                 var left=b.X+(b.W-7)/2;var low=bottom+(b.H-7)/2;var mark=b.Value is true;

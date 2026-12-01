@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Portal.Domain.Permissions;
 using Portal.Domain.Commercial.ProductionOrders;
 using Portal.Domain.Financial.Cartera;
+using Portal.Domain.Financial.Commissions;
 using Portal.Infrastructure.Identity;
 
 namespace Portal.Infrastructure.Persistence.Seeding;
@@ -43,6 +44,11 @@ public sealed class DatabaseSeeder(
         new(PermissionCodes.RolesAssignPermissions, "roles", "assign_permissions", "Asignar permisos a roles"),
         new(PermissionCodes.PermissionsView, "permissions", "view", "Ver permisos"),
         new(PermissionCodes.AuditView, "audit", "view", "Ver auditoría"),
+        new(CommissionPermissions.View, "financial.commissions", "view", "Consultar comisiones"),
+        new(CommissionPermissions.Prepare, "financial.commissions", "prepare", "Cargar y preparar comisiones"),
+        new(CommissionPermissions.Rules, "financial.commissions", "rules", "Configurar metas y tablas de comisión"),
+        new(CommissionPermissions.Approve, "financial.commissions", "approve", "Aprobar liquidaciones de comisión"),
+        new(CommissionPermissions.Export, "financial.commissions", "export", "Descargar liquidaciones de comisión"),
         new(CarteraPermissions.View, "financial.cartera", "view", "Consultar cartera"),
         new(CarteraPermissions.Import, "financial.cartera", "import", "Cargar y confirmar cortes de cartera"),
         new(CarteraPermissions.Export, "financial.cartera", "export", "Descargar informes de cartera"),
@@ -142,7 +148,7 @@ public sealed class DatabaseSeeder(
     private async Task<IReadOnlyList<Permission>> SynchronizePermissionsAsync(
         CancellationToken cancellationToken)
     {
-        var codes = PermissionCodes.All.Concat(CommercialPermissionCodes.All).Concat(CarteraPermissions.All).ToArray();
+        var codes = PermissionCodes.Catalog.ToArray();
         var permissionsByCode = await dbContext.Permissions
             .Where(permission => codes.Contains(permission.Code))
             .ToDictionaryAsync(permission => permission.Code, StringComparer.Ordinal, cancellationToken);

@@ -674,6 +674,7 @@ public sealed partial class ProductionOrderService(
             CustomerOrderNumber = null,
             DeliveryDate = null,
             ClientName = source.ClientName,
+            ClientNit = source.ClientNit,
             ProductName = source.ProductName,
             ReferenceNumber = source.ReferenceNumber,
             ClientPurchaseOrder = null,
@@ -994,6 +995,9 @@ public sealed partial class ProductionOrderService(
         CheckText(errors, "customerOrderNumber", command.CustomerOrderNumber, 100);
         CheckText(errors, "quotationNumber", command.QuotationNumber, 100);
         CheckText(errors, "clientName", command.ClientName, 180);
+        CheckText(errors, "clientNit", command.ClientNit, 24);
+        if (!string.IsNullOrWhiteSpace(command.ClientNit) && ProductionOrderTaxId.Normalize(command.ClientNit) is null)
+            errors["clientNit"] = ["Indica el NIT en números y, si lo conoces, el dígito de verificación después de un guion."];
         CheckText(errors, "productName", command.ProductName, 180);
         CheckText(errors, "referenceNumber", command.ReferenceNumber, 100);
         CheckText(errors, "clientPurchaseOrder", command.ClientPurchaseOrder, 100);
@@ -1042,7 +1046,7 @@ public sealed partial class ProductionOrderService(
             order.ClosedSize, order.Observations, order.AdditionalSpecifications, order.ReceptionContact,
             order.DeliveryAddress, order.ReceptionSchedule, order.PartialDelivery, order.PartialDeliveryQuantity,
             order.LegalContractRequirements, order.DispatchDay, order.QualityCertificateMode.ToString(),
-            order.TechnicalSheetMode.ToString(), [], [], []), true);
+            order.TechnicalSheetMode.ToString(), [], [], []) { ClientNit = order.ClientNit }, true);
         if (!order.Documents.Any(document => document.IsActive && document.Type == ProductionOrderDocumentType.Quotation))
             errors["quotation"] = ["La cotización es obligatoria."];
         if (order.PurchaseOrderApplicability == DocumentApplicabilityStatus.Pending)
@@ -1085,7 +1089,10 @@ public sealed partial class ProductionOrderService(
         // únicamente al aprobar la revisión; los cambios del agente no lo alteran.
         order.QuotationNumber = Normalize(command.QuotationNumber);
         order.DeliveryDate = command.DeliveryDate;
-        order.ClientName = Normalize(command.ClientName);
+        var clientName = Normalize(command.ClientName);
+        if (command.ClientNit is not null || !string.Equals(order.ClientName, clientName, StringComparison.OrdinalIgnoreCase))
+            order.ClientNit = ProductionOrderTaxId.Normalize(command.ClientNit);
+        order.ClientName = clientName;
         order.ProductName = Normalize(command.ProductName);
         order.ReferenceNumber = Normalize(command.ReferenceNumber);
         order.ClientPurchaseOrder = Normalize(command.ClientPurchaseOrder);
@@ -1265,7 +1272,13 @@ public sealed partial class ProductionOrderService(
         QuotationPriceOptionDto option)
     {
         order.QuotationNumber = Normalize(preview.QuotationNumber);
-        order.ClientName = Normalize(preview.ClientName);
+        var clientName = Normalize(preview.ClientName);
+        var importedNit = preview.ClientNit;
+        var sameClient = clientName is not null && string.Equals(order.ClientName, clientName, StringComparison.OrdinalIgnoreCase);
+        // An incomplete quotation for the same client can retain a previously reviewed NIT.
+        if (!sameClient || importedNit is not null && order.ClientNit?.StartsWith(importedNit + "-", StringComparison.Ordinal) is not true)
+            order.ClientNit = importedNit;
+        order.ClientName = clientName;
         order.ProductName = Normalize(item.ProductName);
         order.ReferenceNumber = ExtractReference(item.Description);
         order.Quantity = option.Quantity;
@@ -1457,7 +1470,7 @@ public sealed partial class ProductionOrderService(
                 order.OpenSize, order.ClosedSize, order.Observations, order.AdditionalSpecifications,
                 order.ReceptionContact, order.DeliveryAddress, order.ReceptionSchedule, order.PartialDelivery,
                 order.PartialDeliveryQuantity, order.LegalContractRequirements, order.DispatchDay,
-                EnumValue(order.QualityCertificateMode), EnumValue(order.TechnicalSheetMode)),
+                EnumValue(order.QualityCertificateMode), EnumValue(order.TechnicalSheetMode)) { ClientNit = order.ClientNit },
             new ProductionOrderDataDto(
                 order.PlanningDate, order.PlanningManager, order.MaterialCutDate, order.CuttingManager,
                 order.PrintStartShift1, order.PrintingManagerShift1, order.PrintStartShift2, order.PrintingManagerShift2,

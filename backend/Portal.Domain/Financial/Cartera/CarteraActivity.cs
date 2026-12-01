@@ -6,7 +6,10 @@ public sealed class CarteraCommunication
     public Guid CutId { get; init; }
     public Guid ActorId { get; init; }
     public string Target { get; init; } = "";
+    public string? CustomerNit { get; init; }
+    public Guid? AdvisorId { get; init; }
     public string To { get; init; } = "";
+    public string? AdditionalToJson { get; init; }
     public string? Copy { get; init; }
     public string Subject { get; init; } = "";
     public string Body { get; init; } = "";

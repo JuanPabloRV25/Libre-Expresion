@@ -23,13 +23,49 @@ namespace Portal.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Portal.Domain.Financial.Commissions.CommissionPeriod", b =>
+                {
+                    b.Property<DateOnly>("Month").HasColumnType("date");
+                    b.Property<Guid>("Version").IsConcurrencyToken().HasColumnType("uuid");
+                    b.Property<string>("Status").IsRequired().HasMaxLength(30).HasColumnType("character varying(30)");
+                    b.Property<string>("Data").IsRequired().HasColumnType("text");
+                    b.HasKey("Month");
+                    b.ToTable("FinancialCommissionPeriods");
+                });
+
+            modelBuilder.Entity("Portal.Domain.Financial.Commissions.CommissionSource", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<DateOnly>("Month").HasColumnType("date");
+                    b.Property<string>("Name").IsRequired().HasMaxLength(255).HasColumnType("character varying(255)");
+                    b.Property<string>("Hash").IsRequired().HasMaxLength(64).HasColumnType("character varying(64)");
+                    b.Property<byte[]>("Content").IsRequired().HasColumnType("bytea");
+                    b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid>("CreatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("Month", "Hash").IsUnique();
+                    b.ToTable("FinancialCommissionSources");
+                });
+
+            modelBuilder.Entity("Portal.Domain.Financial.Commissions.CommissionSettlement", b =>
+                {
+                    b.Property<string>("InvoiceKey").HasMaxLength(180).HasColumnType("character varying(180)");
+                    b.Property<DateOnly>("Month").HasColumnType("date");
+                    b.HasKey("InvoiceKey");
+                    b.HasIndex("Month");
+                    b.ToTable("FinancialCommissionSettlements");
+                });
+
             modelBuilder.Entity("Portal.Domain.Financial.Cartera.CarteraCommunication", b =>
                 {
                     b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
                     b.Property<Guid>("CutId").HasColumnType("uuid");
                     b.Property<Guid>("ActorId").HasColumnType("uuid");
                     b.Property<string>("Target").IsRequired().HasColumnType("text");
+                    b.Property<string>("CustomerNit").HasColumnType("text");
+                    b.Property<Guid?>("AdvisorId").HasColumnType("uuid");
                     b.Property<string>("To").IsRequired().HasColumnType("text");
+                    b.Property<string>("AdditionalToJson").HasColumnType("text");
                     b.Property<string>("Copy").HasColumnType("text");
                     b.Property<string>("Subject").IsRequired().HasColumnType("text");
                     b.Property<string>("Body").IsRequired().HasColumnType("text");
@@ -39,6 +75,8 @@ namespace Portal.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("CompletedAt").HasColumnType("timestamp with time zone");
                     b.HasKey("Id");
                     b.HasIndex("CutId", "StartedAt");
+                    b.HasIndex("CustomerNit", "Status");
+                    b.HasIndex("AdvisorId", "Status");
                     b.ToTable("FinancialCarteraCommunications");
                 });
 
@@ -112,6 +150,26 @@ namespace Portal.Infrastructure.Persistence.Migrations
                     b.HasIndex("RoleId");
 
                     b.ToTable("AspNetRoleClaims", (string)null);
+                });
+
+            modelBuilder.Entity("Portal.Domain.Financial.Commissions.CommissionSource", b =>
+                {
+                    b.HasOne("Portal.Domain.Financial.Commissions.CommissionPeriod", null)
+                        .WithMany()
+                        .HasForeignKey("Month")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_FinancialCommissionSources_Periods_Month");
+                });
+
+            modelBuilder.Entity("Portal.Domain.Financial.Commissions.CommissionSettlement", b =>
+                {
+                    b.HasOne("Portal.Domain.Financial.Commissions.CommissionPeriod", null)
+                        .WithMany()
+                        .HasForeignKey("Month")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_FinancialCommissionSettlements_Periods_Month");
                 });
 
             modelBuilder.Entity("Portal.Domain.Financial.Cartera.CarteraCommunication", b =>
@@ -427,6 +485,10 @@ namespace Portal.Infrastructure.Persistence.Migrations
                     b.Property<string>("ClientName")
                         .HasMaxLength(180)
                         .HasColumnType("varchar(180)");
+
+                    b.Property<string>("ClientNit")
+                        .HasMaxLength(24)
+                        .HasColumnType("varchar(24)");
 
                     b.Property<string>("ClientPurchaseOrder")
                         .HasMaxLength(100)

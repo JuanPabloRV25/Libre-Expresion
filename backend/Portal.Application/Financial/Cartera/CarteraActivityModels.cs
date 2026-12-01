@@ -3,11 +3,14 @@ using System.Text.Json;
 
 namespace Portal.Application.Financial.Cartera;
 
-public sealed record CarteraPreparedEmail(Guid RequestId, string Target, string Subject, string Body, string Attachment, CarteraTotal Amounts);
-public sealed record CarteraSendEmail(Guid RequestId, string? Nit, Guid? AdvisorId, string To, string? Copy, string Subject, string Body);
+public sealed record CarteraPreparedEmail(Guid RequestId, string Target, string Subject, string Body, string Attachment,
+    CarteraTotal Amounts, string[]? SavedRecipients = null);
+public sealed record CarteraSendEmail(Guid RequestId, string? Nit, Guid? AdvisorId, string To, string? Copy,
+    string Subject, string Body, string[]? Copies = null, string[]? AdditionalTo = null);
 public sealed record CarteraMailAttachment(string Name, string Sha256);
 public sealed record CarteraMailEntry(Guid Id, string Target, string To, string? Copy, string Subject, string Body,
-    CarteraMailAttachment[] Attachments, string Status, DateTimeOffset StartedAt, DateTimeOffset? CompletedAt);
+    CarteraMailAttachment[] Attachments, string Status, DateTimeOffset StartedAt, DateTimeOffset? CompletedAt,
+    string[]? AdditionalTo = null);
 public sealed record CarteraStatusChange(Guid? PreviousId, string Status, string? Note);
 public sealed record CarteraStatusEntry(Guid Id, string Status, string? Note, DateTimeOffset RecordedAt);
 public sealed record CarteraRowStatus(int RowId, string Status);
