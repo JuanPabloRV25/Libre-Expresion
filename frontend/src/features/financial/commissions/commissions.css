@@ -47,16 +47,6 @@
 .commission-card > .commission-toolbar + .commission-table,
 .commission-rule-table, .commission-table + .commission-actions { margin-top: .8rem; }
 
-.commission-status {
-  display: inline-flex;
-  background: #e9edf3;
-  color: #26374f;
-  border-radius: 1.5rem;
-  padding: .4rem .75rem;
-  font-size: .9rem;
-}
-.commission-status[data-status="Aprobada"] { background: #e0f3e8; color: #165139; }
-.commission-status[data-status="En revisión"] { background: #fff1d3; color: #654600; }
 .commission-error, .commission-negative { color: #a22129; }
 .commission-error { border-left: 3px solid #a22129; padding: .45rem .75rem; background: #fff3f3; }
 .commission-muted, .commissions small { color: var(--commission-muted); }

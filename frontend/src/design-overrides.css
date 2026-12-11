@@ -179,8 +179,9 @@
 .app-shell.sidebar-collapsed { grid-template-columns: 80px minmax(0, 1fr); }
 
 .sidebar {
+  --sidebar-inline-padding: .9rem;
   width: 264px;
-  padding: 1.1rem .9rem;
+  padding: 1.1rem var(--sidebar-inline-padding);
   box-shadow: 10px 0 30px rgba(40,35,38,.025);
   transition: width .24s ease, transform .28s ease;
   overflow: hidden;
@@ -236,7 +237,20 @@
 .mobile-sidebar-trigger,
 .sidebar-backdrop { display: none; }
 
-.sidebar nav { gap: .35rem; }
+.sidebar > :is(.sidebar-topbar, .nav-label, .sidebar-account) { flex-shrink: 0; }
+
+.sidebar nav {
+  min-height: 0;
+  gap: .35rem;
+  margin-inline: calc(-1 * var(--sidebar-inline-padding));
+  padding-inline: var(--sidebar-inline-padding);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+}
+
+.sidebar nav::-webkit-scrollbar { display: none; }
 
 .sidebar nav a {
   min-height: 46px;

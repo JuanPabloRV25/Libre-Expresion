@@ -209,7 +209,6 @@ function download(advisor?: string) {
           <button class="button secondary" type="submit" :disabled="busy">Abrir período</button>
         </div>
         <span v-if="busy && !data" class="commission-muted" role="status">Abriendo período…</span>
-        <span v-if="data" class="commission-status" :data-status="data.status">{{ period }} · {{ data.status === 'Sin archivos' ? 'Pendiente de carga' : data.status }}</span>
       </form>
       <p v-if="error" class="commission-error" role="alert">{{ error }}</p>
       <template v-if="data">
