@@ -1,4 +1,5 @@
 using Portal.Api.Authentication;
+using Portal.Application.Permissions;
 using Portal.Application.Roles;
 using Portal.Domain.Permissions;
 
@@ -16,6 +17,11 @@ public static class RoleEndpoints
 
         group.MapGet("/{id:guid}", GetAsync)
             .RequireAuthorization(PermissionCodes.RolesView);
+        group.MapGet("/permission-options", async (
+                IPermissionService permissionService,
+                CancellationToken cancellationToken) =>
+                Results.Ok(await permissionService.ListAsync(cancellationToken)))
+            .RequireAuthorization(PermissionCodes.RolesAssignPermissions);
 
         group.MapPost("/", CreateAsync)
             .RequireAuthorization(PermissionCodes.RolesCreate)

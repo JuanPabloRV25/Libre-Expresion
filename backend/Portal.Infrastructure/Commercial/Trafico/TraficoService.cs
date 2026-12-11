@@ -191,33 +191,64 @@ public sealed class TraficoService(ApplicationDbContext db, ICurrentUserService 
         if (status is not null) query = query.Where(e => e.Status == status);
         if (from.HasValue) query = query.Where(e => e.IngressDate >= from.Value);
         if (to.HasValue) query = query.Where(e => e.IngressDate <= to.Value);
-        if (!string.IsNullOrWhiteSpace(search))
+        var term = search?.Trim().ToUpperInvariant() ?? "";
+        if (term.Length > 0)
         {
-            var term = search.Trim().ToUpperInvariant();
             var possibleOps = await executives.Candidates(term, ct);
             if (possibleOps is not null) query = query.Where(e => possibleOps.Contains(e.Op));
-            var matches = new List<TraficoRowDto>(); var count = 0; DateTimeOffset? cursorTime = null; string? cursorOp = null;
-            while (true)
-            {
-                var candidates = query;
-                if (cursorTime.HasValue) candidates = candidates.Where(e => e.UpdatedAt < cursorTime.Value || e.UpdatedAt == cursorTime.Value && string.Compare(e.Op, cursorOp) > 0);
-                var batch = await candidates.OrderByDescending(e => e.UpdatedAt).ThenBy(e => e.Op).Take(200).ToArrayAsync(ct);
-                if (batch.Length == 0) break;
-                foreach (var row in await Resolved(batch, ct, asOf))
-                {
-                    if (!new[] { row.Op, row.Values.Client, row.Values.Reference, row.Values.ProductCode, row.Values.Executive, row.SourceStatus }
-                        .Any(value => value.ToUpperInvariant().Contains(term))) continue;
-                    if (count >= (page - 1) * size && matches.Count < size) matches.Add(row);
-                    count++;
-                }
-                cursorTime = batch[^1].UpdatedAt; cursorOp = batch[^1].Op;
-            }
-            return new(matches.ToArray(), page, size, count);
         }
-        var total = await query.CountAsync(ct);
-        var rows = await query.OrderByDescending(e => e.UpdatedAt).ThenBy(e => e.Op).Skip((page - 1) * size).Take(size).ToArrayAsync(ct);
-        return new(await Resolved(rows, ct, asOf), page, size, total);
+
+        // Sort only the identifiers, then load full records in bounded batches.
+        // Sorting after paging would put different-width OPs on the wrong page.
+        var keys = await query.Select(entry => new { entry.Id, entry.Op }).ToArrayAsync(ct);
+        Array.Sort(keys, (left, right) => CompareOpNumbers(left.Op, right.Op));
+        var offset = (page - 1) * size;
+        if (term.Length == 0)
+        {
+            var ids = keys.Skip(offset).Take(size).Select(entry => entry.Id).ToArray();
+            return new(await Resolved(await Load(ids), ct, asOf), page, size, keys.Length);
+        }
+
+        var matches = new List<TraficoRowDto>(size);
+        var count = 0;
+        foreach (var batch in keys.Chunk(200))
+        {
+            var entries = await Load(batch.Select(entry => entry.Id).ToArray());
+            foreach (var row in await Resolved(entries, ct, asOf))
+            {
+                if (!new[] { row.Op, row.Values.Client, row.Values.Reference, row.Values.ProductCode, row.Values.Executive, row.SourceStatus }
+                    .Any(value => value.ToUpperInvariant().Contains(term))) continue;
+                if (count >= offset && matches.Count < size) matches.Add(row);
+                count++;
+            }
+        }
+        return new(matches.ToArray(), page, size, count);
+
+        async Task<TraficoEntry[]> Load(Guid[] ids)
+        {
+            if (ids.Length == 0) return [];
+            var entries = await query.Where(entry => ids.Contains(entry.Id)).ToDictionaryAsync(entry => entry.Id, ct);
+            return ids.Where(entries.ContainsKey).Select(id => entries[id]).ToArray();
+        }
     }
+
+    private static int CompareOpNumbers(string left, string right)
+    {
+        var leftNumeric = left.Length > 0 && left.All(char.IsAsciiDigit);
+        var rightNumeric = right.Length > 0 && right.All(char.IsAsciiDigit);
+        if (leftNumeric != rightNumeric) return leftNumeric ? -1 : 1;
+        if (leftNumeric)
+        {
+            var leftDigits = left.AsSpan().TrimStart('0');
+            var rightDigits = right.AsSpan().TrimStart('0');
+            var byMagnitude = leftDigits.Length.CompareTo(rightDigits.Length);
+            if (byMagnitude != 0) return byMagnitude;
+            var byDigits = leftDigits.SequenceCompareTo(rightDigits);
+            if (byDigits != 0) return byDigits;
+        }
+        return StringComparer.Ordinal.Compare(left, right);
+    }
+
     public async Task<TraficoDetail> Get(Guid id, CancellationToken ct)
     {
         var user = await User(ReportPermissionCodes.View, ct); var entry = await Entry(id, ct);

@@ -5,7 +5,7 @@ import AppLayout from '../layouts/AppLayout.vue'
 import PageHeader from '../components/PageHeader.vue'
 import { ApiError } from '../api/httpClient'
 import { rolesService, type ApiRole } from '../services/rolesService'
-import { permissionModuleName, permissionsService, type ApiPermission } from '../services/permissionsService'
+import { permissionModuleName, type ApiPermission } from '../services/permissionsService'
 
 const route = useRoute()
 const router = useRouter()
@@ -19,7 +19,7 @@ onMounted(async () => {
   try {
     ;[role.value, permissions.value] = await Promise.all([
       rolesService.get(String(route.params.id)),
-      permissionsService.list(),
+      rolesService.listPermissionOptions(),
     ])
     selected.value = [...(role.value?.permissionCodes ?? [])]
   } catch (error) {
@@ -54,7 +54,7 @@ async function save() {
     <PageHeader eyebrow="Portal · Matriz de permisos" title="Matriz de permisos" :description="`Selecciona las acciones autorizadas para ${role?.name ?? 'el rol'}.`" />
     <p v-if="errorMessage" class="form-error">{{ errorMessage }}</p>
     <section v-if="role" class="panel permission-matrix">
-      <div class="matrix-head"><p class="eyebrow">ROL SELECCIONADO</p><h2>{{ role.name }}</h2><p>{{ role.description }}</p><strong>{{ selected.filter((code) => !code.startsWith('audit.')).length }} de {{ visiblePermissions.length }} seleccionados</strong></div>
+      <div class="matrix-head"><p class="eyebrow">ROL SELECCIONADO</p><h2>{{ role.name }}</h2><p>{{ role.description }}</p><strong>{{ visiblePermissions.filter((permission) => selected.includes(permission.code)).length }} de {{ visiblePermissions.length }} seleccionados</strong></div>
       <p v-if="role.isSystem" class="info-banner">El rol Superadmin está protegido y debe conservar todos los permisos oficiales.</p>
       <section v-for="(items, module) in grouped" :key="module" class="permission-group">
         <h3>{{ module }} <small>{{ items.filter((item) => selected.includes(item.code)).length }}/{{ items.length }}</small></h3>

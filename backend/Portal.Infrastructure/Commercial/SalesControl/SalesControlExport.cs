@@ -21,8 +21,8 @@ public sealed partial class SalesControlService
             var count = await db.Set<SalesControlEntry>().CountAsync(e => e.BoardId == board.Id, ct);
             if (count > 25000) throw new ReportValidationException("La descarga admite hasta 25.000 OP.");
             var entries = await db.Set<SalesControlEntry>().AsNoTracking().Where(e => e.BoardId == board.Id).OrderBy(e => e.Op).ToArrayAsync(ct);
-            var rows = await Resolved(entries, ct);
-            var billing = await SalesControlBilling.Read(db, user, board, rows, ct);
+            var billing = await SalesControlBilling.Read(db, user, board, entries.Select(Dto).ToArray(), ct);
+            var rows = await Resolved(entries, ct, billing.Rows);
             using var book = new XSSFWorkbook(); var formats = book.CreateDataFormat();
             var number = book.CreateCellStyle(); number.DataFormat = formats.GetFormat("#,##0.########");
             var date = book.CreateCellStyle(); date.DataFormat = formats.GetFormat("dd/mm/yyyy");
@@ -68,7 +68,8 @@ public sealed partial class SalesControlService
             foreach (var status in SalesControlEngine.Statuses) Table(status == "Pendiente de Facturar" ? "Pendiente de Facturar" : status, rows.Where(r => r.Status == status));
             var remissions = book.CreateSheet("Remisiones");
             Row(remissions, 0, "Fecha", "Cliente", "Producto", "OP", "Tipo documento", "Número documento", "Cantidad", "Valor parcial", "Saldo pendiente", "Informe", "Fila");
-            var n = 1; foreach (var d in SalesControlEngine.EffectiveDocuments(snapshot.Documents)) Row(remissions, n++, d.Date, d.Client, d.Product, d.Op, d.Type, d.Number, d.Quantity, d.Amount, d.Balance, d.ReportName, d.RowKey);
+            var ops = rows.Select(row => row.Op).ToHashSet(StringComparer.Ordinal);
+            var n = 1; foreach (var d in billing.Rmfc.Rows.Where(d => ops.Contains(d.Op)).Concat(snapshot.Documents.Where(d => !ops.Contains(d.Op)))) Row(remissions, n++, d.Date, d.Client, d.Product, d.Op, d.Type, d.Number, d.Quantity, d.Amount, d.Balance, d.ReportName, d.RowKey);
             var monthly = book.CreateSheet("Facturación Mes");
             Row(monthly, 0, "OP", "Tipo", "Número", "Fecha", "Cliente", "Valor", "Origen manual remisión", "Informe", "Fila");
             n = 1; foreach (var m in billing.Applied ? billing.Ledger : snapshot.Monthly) Row(monthly, n++, string.Join("/", m.Ops), m.Type, m.Number, m.Date, m.Client, m.Amount, m.IsRemission ? "Sí" : "No", m.ReportName, m.RowKey);
@@ -89,7 +90,7 @@ public sealed partial class SalesControlService
             await foreach (var item in events.OrderBy(e => e.OccurredAt).AsAsyncEnumerable().WithCancellation(ct))
                 Row(history, n++, names[item.EntryId], item.OccurredAt.ToString("O"), usersById.GetValueOrDefault(item.ActorUserId) ?? "Usuario registrado", item.Status, item.Observation, item.ForecastJson, item.Version);
             var provenance = book.CreateSheet("Fuentes"); Row(provenance, 0, "Tipo", "Informe", "Identidad", "Versión"); n = 1;
-            foreach (var source in snapshot.Sources) Row(provenance, n++, source.Kind, source.Name, source.Id.ToString(), source.Version);
+            foreach (var source in billing.Rmfc.Sources.Concat(snapshot.Sources).DistinctBy(s => (s.Kind, s.Id))) Row(provenance, n++, source.Kind, source.Name, source.Id.ToString(), source.Version);
             Row(provenance, n++, "Tráfico", "Resultado final incorporado al control", "", ""); Row(provenance, n++, "Control", "Versión", board.Id.ToString(), board.Version); Row(provenance, n, "Actualizado UTC", board.UpdatedAt.ToString("O"));
             using var output = new MemoryStream(); book.Write(output, leaveOpen: true);
             if (tx is not null) await tx.CommitAsync(ct); return output.ToArray();

@@ -7,7 +7,10 @@ public sealed record ControlSelection(Guid[] RmfcIds, Guid[] MonthlyIds);
 public sealed record ControlPrepareRequest(ControlSelection Selection, Guid RequestKey);
 public sealed record ControlSource(Guid Id, string Kind, string Name, int Version);
 public sealed record ControlDocument(Guid ReportId, string ReportName, string RowKey, string Op, string Type,
-    string Number, DateOnly? Date, string Client, string Product, decimal? Quantity, decimal? Amount, string Balance);
+    string Number, DateOnly? Date, string Client, string Product, decimal? Quantity, decimal? Amount, string Balance)
+{
+    public bool ReferenceOnly { get; init; }
+}
 public sealed record ControlMonthly(Guid ReportId, string ReportName, string RowKey, string[] Ops, string Type,
     string Number, DateOnly? Date, string Client, decimal? Amount, bool IsRemission);
 public sealed record ControlSnapshot(ControlSelection Selection, ControlSource[] Sources, TraficoRowDto[] Traffic,

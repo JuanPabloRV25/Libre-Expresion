@@ -30,10 +30,12 @@ const rateLabels = ['Al día', 'Primer tramo', 'Segundo tramo', 'Último tramo']
 </script>
 
 <template>
-  <details class="commission-card">
-    <summary>Metas y tablas de comisión <span>{{ settings.advisors.length }}</span></summary>
+  <section class="commission-card" aria-labelledby="commission-rules-title">
+    <h2 id="commission-rules-title">Metas y tablas de comisión</h2>
     <form class="commission-form" @submit.prevent="emit('save', settings)">
-      <p v-if="!settings.advisors.length" class="commission-muted">Registra la meta y la tabla de cada asesor del Excel. Identifica a Jefatura Comercial para liquidar sus ventas.</p>
+      <p v-if="!settings.advisors.length" class="commission-muted">
+        {{ editable ? 'Registra la meta y la tabla de cada asesor del Excel. Identifica a Jefatura Comercial para liquidar sus ventas.' : 'Sin metas configuradas.' }}
+      </p>
       <fieldset v-for="(advisor, index) in settings.advisors" :key="index" :disabled="!editable || busy" class="commission-rule">
         <div class="commission-form-grid">
           <label>Asesor <input v-model.trim="advisor.name" maxlength="160" required /></label>
@@ -77,5 +79,5 @@ const rateLabels = ['Al día', 'Primer tramo', 'Segundo tramo', 'Último tramo']
         <button class="button primary" type="submit" :disabled="busy || !settings.advisors.length">Guardar metas y tablas</button>
       </div>
     </form>
-  </details>
+  </section>
 </template>

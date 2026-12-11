@@ -96,6 +96,7 @@ public sealed class DatabaseSeeder(
         try
         {
             var permissions = await SynchronizePermissionsAsync(cancellationToken);
+            var initializeCommercialRoles = await roleManager.FindByNameAsync(SuperadminRoleName) is null;
             var superadminRole = await EnsureSuperadminRoleAsync(cancellationToken);
 
             await EnsureSuperadminPermissionsAsync(
@@ -103,7 +104,10 @@ public sealed class DatabaseSeeder(
                 permissions,
                 cancellationToken);
 
-            await EnsureCommercialRolesAsync(permissions, cancellationToken);
+            if (initializeCommercialRoles)
+            {
+                await InitializeCommercialRolesAsync(permissions, cancellationToken);
+            }
 
             var superadminUser = await EnsureSuperadminUserAsync(settings);
 
@@ -278,7 +282,7 @@ public sealed class DatabaseSeeder(
         await dbContext.SaveChangesAsync(cancellationToken);
     }
 
-    private async Task EnsureCommercialRolesAsync(
+    private async Task InitializeCommercialRolesAsync(
         IReadOnlyCollection<Permission> permissions,
         CancellationToken cancellationToken)
     {
@@ -297,16 +301,16 @@ public sealed class DatabaseSeeder(
             legacy.Name = CommercialAgentRoleName;
             legacy.Description = "Agente responsable de importar cotizaciones y preparar paquetes comerciales.";
             legacy.IsActive = true;
-            legacy.IsSystem = true;
+            legacy.IsSystem = false;
             legacy.UpdatedAt = timeProvider.GetUtcNow();
             EnsureIdentitySucceeded(await roleManager.UpdateAsync(legacy), "rename the Comercial role");
             agent = legacy;
         }
 
-        agent ??= await EnsureSystemRoleAsync(
+        agent ??= await EnsureCommercialRoleAsync(
             CommercialAgentRoleName,
             "Agente responsable de importar cotizaciones y preparar paquetes comerciales.");
-        var assistant = await EnsureSystemRoleAsync(
+        var assistant = await EnsureCommercialRoleAsync(
             CommercialAssistantRoleName,
             "Única responsable de revisar el paquete comercial antes de enviarlo a Producción.");
 
@@ -335,26 +339,21 @@ public sealed class DatabaseSeeder(
         ], cancellationToken);
     }
 
-    private async Task<ApplicationRole> EnsureSystemRoleAsync(string name, string description)
+    private async Task<ApplicationRole> EnsureCommercialRoleAsync(string name, string description)
     {
         var role = await roleManager.FindByNameAsync(name);
-        var now = timeProvider.GetUtcNow();
-        if (role is null)
+        if (role is not null)
         {
-            role = new ApplicationRole
-            {
-                Id = Guid.NewGuid(), Name = name, Description = description,
-                IsActive = true, IsSystem = true, CreatedAt = now, UpdatedAt = now,
-            };
-            EnsureIdentitySucceeded(await roleManager.CreateAsync(role), $"create the {name} role");
             return role;
         }
 
-        role.Description = description;
-        role.IsActive = true;
-        role.IsSystem = true;
-        role.UpdatedAt = now;
-        EnsureIdentitySucceeded(await roleManager.UpdateAsync(role), $"update the {name} role");
+        var now = timeProvider.GetUtcNow();
+        role = new ApplicationRole
+        {
+            Id = Guid.NewGuid(), Name = name, Description = description,
+            IsActive = true, IsSystem = false, CreatedAt = now, UpdatedAt = now,
+        };
+        EnsureIdentitySucceeded(await roleManager.CreateAsync(role), $"create the {name} role");
         return role;
     }
 

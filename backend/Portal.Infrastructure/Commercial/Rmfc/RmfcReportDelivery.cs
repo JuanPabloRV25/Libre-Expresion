@@ -6,7 +6,7 @@ public sealed partial class RmfcReportService
 {
     // Use the saved composition after document matching, so a display total cannot
     // alter a link or include the quantity of a related invoice.
-    private static IEnumerable<RmfcRow> ProjectDeliveryQuantities(RmfcRow[] rows, RmfcSourceRow[] sourceRows,
+    internal static IEnumerable<RmfcRow> ProjectDeliveryQuantities(RmfcRow[] rows, RmfcSourceRow[] sourceRows,
         RmfcDecisions decisions)
     {
         var sources = sourceRows.ToDictionary(part => part.Id);

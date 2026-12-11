@@ -14,16 +14,24 @@ namespace Portal.Infrastructure.Commercial.SalesControl;
 internal static class SalesControlBilling
 {
     internal sealed record Projection(ControlRow[] Rows, ControlMonthly[] Ledger, string Stamp,
-        bool Applied, bool Changed, bool Complete);
+        bool Applied, bool Changed, bool Complete, SalesControlRmfc.Projection Rmfc);
 
     internal static async Task<Projection> Read(ApplicationDbContext db, CurrentUserInfo user,
         SalesControlBoard board, ControlRow[] rows, CancellationToken ct)
     {
         var refs = JsonSerializer.Deserialize<ControlSource[]>(board.SourcesJson, SalesControlEngine.Json)!;
-        if (!refs.Any(s => s.Kind == "control-import")) return new(rows, [], "", false, false, true);
-        var snapshot = JsonSerializer.Deserialize<ControlSnapshot>(board.SnapshotJson, SalesControlEngine.Json)!;
+        var imported = refs.Any(s => s.Kind == "control-import");
+        var snapshot = JsonSerializer.Deserialize<ControlSnapshot>(board.SnapshotJson, SalesControlEngine.Json);
+        if (snapshot?.Selection is null || snapshot.Documents is null || snapshot.Monthly is null)
+            return new(rows, [], "", false, false, true, new([], [], []));
+        var rmfc = await SalesControlRmfc.Read(db, user, snapshot, board.UpdatedAt, imported, ct);
         var query = db.CommercialReports.AsNoTracking();
         if (!CommercialReportAccess.ReadAll(user)) query = query.Where(r => r.OwnerUserId == user.Id);
+        if (!imported)
+        {
+            var selected = snapshot.Selection.MonthlyIds;
+            query = query.Where(r => selected.Contains(r.Id));
+        }
         var ledger = new List<ControlMonthly>(); var pending = new HashSet<Guid>(); var stamps = new List<object>();
         var visible = new HashSet<Guid>();
         await foreach (var report in query.OrderBy(r => r.Id).Select(r => new { r.Id, r.Name, r.Version, r.DataJson })
@@ -45,9 +53,13 @@ internal static class SalesControlBilling
         }
         // A removed or inaccessible original report is not evidence that all
         // its invoices were cancelled. Never subtract it as an empty ledger.
-        pending.UnionWith(snapshot.Monthly.Select(r => r.ReportId).Where(id => !visible.Contains(id)));
-        var result = ControlBilling.Reconcile(rows, snapshot.Monthly, ledger.ToArray(), pending.ToArray());
-        return new(result.Rows, ledger.ToArray(), SalesControlEngine.Fingerprint(stamps), true, result.Changed, result.Complete);
+        if (imported) pending.UnionWith(snapshot.Monthly.Select(r => r.ReportId).Where(id => !visible.Contains(id)));
+        var baseline = imported ? snapshot.Monthly : ControlRmfcBilling.Ledger(SalesControlEngine.EffectiveDocuments(snapshot.Documents));
+        var cutoff = snapshot.SourceCutoff is { } day ? DateOnly.FromDateTime(day.DateTime) : (DateOnly?)null;
+        var reconciled = ControlRmfcBilling.Reconcile(imported ? rmfc.Live : rmfc.Rows, ledger.ToArray(), imported, cutoff, baseline);
+        var result = ControlBilling.Reconcile(rows, baseline, reconciled.Ledger, pending.ToArray(), reconciled.Issues);
+        return new(result.Rows, ledger.ToArray(), SalesControlEngine.Fingerprint(new { Monthly = stamps, rmfc.Sources }),
+            imported, result.Changed, result.Complete, rmfc);
     }
 
     private static DateOnly? ParseDate(string value) => DateOnly.TryParseExact(value.Trim(),

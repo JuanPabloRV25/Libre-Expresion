@@ -13,11 +13,19 @@ internal static class OrderFormTemplate
 {
     internal sealed record Box(double X,double Y,double W,double H,string Text,string Key,string Fill,
         double Size,bool Bold,string Align,bool Border,string Kind,string Color)
-    { internal object? Value { get; init; } }
+    {
+        internal object? Value { get; init; }
+        internal double PrintSize => Size * PrintScale;
+    }
     private sealed record Definition(double Width,double Height,Box[] Cells);
     private static readonly Definition Layout=JsonSerializer.Deserialize<Definition>(Resource("Portal.OrderTemplate"),new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
     internal const double PageWidth=595.2,PageHeight=841.8;
-    internal const double LogoLeft = 44.1, LogoRight = 80.5, LogoHeight = 32.6;
+    // Native Excel points and printed A4 points differ by the scale of the FO-011 reference.
+    private const double PrintScale = .532;
+    // Calibrated against Excel's native A4 print area. Column units include Excel's padding.
+    private const double ExcelColumnUnit = 5.7;
+    private const double ExcelRowAdjustment = 1.024;
+    internal const double LogoLeft = 43.39, LogoRight = 80.28, LogoHeight = 31.3;
     private static readonly CultureInfo FormCulture = CultureInfo.GetCultureInfo("es-CO");
     private static readonly Regex Dimension = new(@"^\s*([0-9]+(?:[.,][0-9]+)?)\s*(mm|cm|m|pulg(?:adas)?|in)?\s*$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -150,16 +158,33 @@ internal static class OrderFormTemplate
     internal static XSSFWorkbook Build(ExternalOrderSnapshot snapshot,bool approved)
     {
         var boxes=OrderFormPdf.Prepare(snapshot);var book=new XSSFWorkbook();var sheet=book.CreateSheet("Formato OP");
+        // The same snapshot is rendered again for the preview and the email worker.
+        book.GetProperties().CoreProperties.Created = (snapshot.RequestedAt ?? snapshot.ApprovedAt).UtcDateTime;
         var xs=boxes.SelectMany(b=>new[]{b.X,b.X+b.W}).DistinctBy(x=>Math.Round(x,2)).Order().ToArray();
-        var ys=boxes.SelectMany(b=>new[]{b.Y,b.Y+b.H}).DistinctBy(y=>Math.Round(y,2)).Order().ToArray();
+        var rowEdges = boxes.SelectMany(b => new[] { b.Y, b.Y + b.H }).DistinctBy(y => Math.Round(y, 2)).Order().ToArray();
+        // Very long fields still use one merged cell, with bounded native row heights beneath it.
+        var boundaries = new List<double>();
+        for (var i = 0; i < rowEdges.Length - 1; i++)
+        {
+            var height = rowEdges[i + 1] - rowEdges[i];
+            var parts = (int)Math.Ceiling(height / (408 * PrintScale / ExcelRowAdjustment));
+            for (var part = 0; part < parts; part++)
+                boundaries.Add(rowEdges[i] + height * part / parts);
+        }
+        boundaries.Add(rowEdges[^1]);
+        var ys = boundaries.ToArray();
         int Index(double[] a,double value)=>Enumerable.Range(0,a.Length).MinBy(i=>Math.Abs(a[i]-value));
         // OOXML width already includes cell padding. Subtracting padding a second
         // time makes every native Excel column narrower than the reference.
-        for(var col=0;col<xs.Length-1;col++)sheet.SetColumnWidth(col,(int)Math.Round((xs[col+1]-xs[col])/5.25*256));
+        for(var col=0;col<xs.Length-1;col++)sheet.SetColumnWidth(col,(int)Math.Round((xs[col+1]-xs[col])/PrintScale/ExcelColumnUnit*256));
         // Excel rounds physical row heights to screen pixels. Round cumulative
         // boundaries, not every height downward, so printing retains the full form.
-        for(var row=0;row<ys.Length-1;row++)sheet.CreateRow(row).HeightInPoints=(float)
-            ((Math.Round((ys[row+1]-ys[0])/.75)-Math.Round((ys[row]-ys[0])/.75))*.75);
+        for (var row = 0; row < ys.Length - 1; row++)
+        {
+            var nativeHeight = (Math.Round((ys[row + 1] - ys[0]) / PrintScale / .75)
+                - Math.Round((ys[row] - ys[0]) / PrintScale / .75)) * .75;
+            sheet.CreateRow(row).HeightInPoints = (float)(Math.Round(nativeHeight * ExcelRowAdjustment * 4) / 4);
+        }
         var styles=new Dictionary<string,ICellStyle>();
         foreach(var b in boxes.Where(b=>b.Kind!="outline"))
         {
@@ -168,19 +193,7 @@ internal static class OrderFormTemplate
             if(!styles.TryGetValue(styleKey,out var style))
             {
                 var s=(XSSFCellStyle)book.CreateCellStyle();var font=(XSSFFont)book.CreateFont();font.FontName=b.Kind=="check"?"Segoe UI Symbol":"Calibri";
-                var size = b.Size;
-                if (b.Key.Length == 0 && b.Text.Length > 0)
-                {
-                    // Excel pads the contents of the merged cell. Fit the explicit
-                    // lines to the usable space before enabling its line wrapping.
-                    var lines = b.Text.Split('\n');
-                    var labelWidth = lines.Max(line => OrderFormFontWriter.LabelWidth(line, b.Bold));
-                    var availableWidth = (b.W - 8) * (b.Text.StartsWith("NOTA:", StringComparison.Ordinal) ? .66 : .75);
-                    if (labelWidth > 0) size = Math.Min(size, availableWidth / labelWidth);
-                    size = Math.Min(size, (b.H - 2) / (lines.Length * 1.4));
-                    size = Math.Max(1, Math.Floor(size * 10) / 10);
-                }
-                font.FontHeightInPoints=b.Kind=="check"?10:size;font.IsBold=b.Bold;font.SetColor(new XSSFColor{RGB=Convert.FromHexString(b.Color)});s.SetFont(font);
+                font.FontHeightInPoints=b.Size;font.IsBold=b.Bold;font.SetColor(new XSSFColor{RGB=Convert.FromHexString(b.Color)});s.SetFont(font);
                 s.WrapText = b.Key.Length > 0 || b.Text.Contains('\n');
                 s.VerticalAlignment=VerticalAlignment.Center;s.Alignment=b.Align=="right"?HorizontalAlignment.Right:b.Align=="left"?HorizontalAlignment.Left:HorizontalAlignment.Center;
                 s.SetFillForegroundColor(new XSSFColor{RGB=Convert.FromHexString(b.Fill)});s.FillPattern=FillPattern.SolidForeground;
@@ -210,13 +223,13 @@ internal static class OrderFormTemplate
         }
         var drawing=sheet.CreateDrawingPatriarch();var anchor=book.GetCreationHelper().CreateClientAnchor();
         anchor.Col1=Enumerable.Range(0,xs.Length-1).Last(i=>xs[i]<=LogoLeft);anchor.Col2=Enumerable.Range(0,xs.Length-1).Last(i=>xs[i]<=LogoRight);
-        anchor.Dx1=(int)((LogoLeft-xs[anchor.Col1])*12700);anchor.Dx2=(int)((LogoRight-xs[anchor.Col2])*12700);
+        anchor.Dx1=(int)((LogoLeft-xs[anchor.Col1])/PrintScale*12700);anchor.Dx2=(int)((LogoRight-xs[anchor.Col2])/PrintScale*12700);
         anchor.Row1=0;anchor.Row2=Index(ys,boxes.Single(b=>b.Kind=="logo").Y+LogoHeight);
         drawing.CreatePicture(anchor,book.AddPicture(Resource("Portal.OrderLogo"),PictureType.PNG));
         sheet.DisplayGridlines=false;sheet.PrintSetup.PaperSize=9;sheet.PrintSetup.Landscape=false;sheet.FitToPage=true;
         sheet.PrintSetup.FitWidth=1;sheet.PrintSetup.FitHeight=1;
-        sheet.SetMargin(MarginType.LeftMargin,xs[0]/72);sheet.SetMargin(MarginType.RightMargin,(PageWidth-xs[^1])/72);
-        sheet.SetMargin(MarginType.TopMargin,ys[0]/72);sheet.SetMargin(MarginType.BottomMargin,(PageHeight-Layout.Cells.Max(b=>b.Y+b.H))/72);
+        sheet.SetMargin(MarginType.LeftMargin,9/25.4);sheet.SetMargin(MarginType.RightMargin,6/25.4);
+        sheet.SetMargin(MarginType.TopMargin,9/25.4);sheet.SetMargin(MarginType.BottomMargin,9/25.4);
         book.SetPrintArea(0,0,xs.Length-2,0,ys.Length-2);
         return book;
     }

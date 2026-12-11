@@ -58,9 +58,9 @@ public sealed partial class SalesControlService(ApplicationDbContext db, ICurren
     }
     private static ControlRow Dto(SalesControlEntry e) => new(e.Id, e.Op, e.Version, e.Status, e.Observation,
         Read<ControlForecast[]>(e.ForecastJson), Read<ControlCalculated>(e.CalculatedJson), e.UpdatedAt);
-    private async Task<ControlRow[]> Resolved(SalesControlEntry[] entries, CancellationToken ct)
+    private async Task<ControlRow[]> Resolved(SalesControlEntry[] entries, CancellationToken ct, ControlRow[]? projected = null)
     {
-        var financial = await Financial(entries, ct);
+        var financial = projected ?? await Financial(entries, ct);
         var rows = new List<ControlRow>(entries.Length);
         foreach (var dtos in financial.Chunk(200))
         {
@@ -97,10 +97,9 @@ public sealed partial class SalesControlService(ApplicationDbContext db, ICurren
         await Access(Read<ControlSource[]>(board.SourcesJson), user, ct);
         var query = db.Set<SalesControlEntry>().AsNoTracking().Where(e => e.BoardId == board.Id);
         if (status is not null) query = query.Where(e => e.Status == status);
-        if (month is not null && Read<ControlSource[]>(board.SourcesJson).Any(s => s.Kind == "control-import"))
+        if (month is not null)
         {
-            // Imported entries keep their original month index. A newly
-            // approved invoice may add a month without writing that index.
+            // A current invoice can add a month without writing the stored index.
             var resolved = await Resolved(await query.OrderBy(e => e.Op).ToArrayAsync(ct), ct);
             var matching = resolved.Where(r => r.Calculated.Months.Contains(month) || r.Calculated.SourcePlans.Any(p => p.Month == month));
             if (!string.IsNullOrWhiteSpace(search)) matching = matching.Where(r => new[] { r.Op, r.Calculated.Values.Client,
@@ -108,8 +107,6 @@ public sealed partial class SalesControlService(ApplicationDbContext db, ICurren
             var found = matching.ToArray();
             return new(found.Skip((page - 1) * size).Take(size).ToArray(), page, size, found.Length);
         }
-        if (month is not null) query = query.Where(e => e.Months.Contains(month)
-            || e.CalculatedJson.Contains("\"month\":\"" + month + "\""));
         if (!string.IsNullOrWhiteSpace(search))
         {
             var term = search.Trim().ToUpperInvariant(); var possibleOps = await executives.Candidates(term, ct);
@@ -118,23 +115,11 @@ public sealed partial class SalesControlService(ApplicationDbContext db, ICurren
             if (possibleOps is not null) query = query.Where(e => e.Op.ToUpper().Contains(term) || e.Client.ToUpper().Contains(term)
                 || e.Reference.ToUpper().Contains(term) || e.Executive.ToUpper().Contains(term) || possibleOps.Contains(e.Op)
                 || e.CalculatedJson.ToUpper().Contains(word) || e.CalculatedJson.ToUpper().Contains(escaped) || e.CalculatedJson.Contains("\\u"));
-            var matches = new List<ControlRow>(); var count = 0; string? cursor = null;
-            while (true)
-            {
-                var candidates = query;
-                if (cursor is not null) candidates = candidates.Where(e => string.Compare(e.Op, cursor) > 0);
-                var batch = await candidates.OrderBy(e => e.Op).Take(200).ToArrayAsync(ct);
-                if (batch.Length == 0) break;
-                foreach (var row in await Resolved(batch, ct))
-                {
-                    if (!new[] { row.Op, row.Calculated.Values.Client, row.Calculated.Values.Reference, row.Calculated.Values.Executive }
-                        .Any(value => value.ToUpperInvariant().Contains(term))) continue;
-                    if (count >= (page - 1) * size && matches.Count < size) matches.Add(row);
-                    count++;
-                }
-                cursor = batch[^1].Op;
-            }
-            return new(matches.ToArray(), page, size, count);
+            var resolved = await Resolved(await query.OrderBy(e => e.Op).ToArrayAsync(ct), ct);
+            var matches = resolved.Where(row => new[] { row.Op, row.Calculated.Values.Client,
+                row.Calculated.Values.Reference, row.Calculated.Values.Executive }
+                .Any(value => value.ToUpperInvariant().Contains(term))).ToArray();
+            return new(matches.Skip((page - 1) * size).Take(size).ToArray(), page, size, matches.Length);
         }
         var total = await query.CountAsync(ct);
         var entries = await query.OrderBy(e => e.Op).Skip((page - 1) * size).Take(size).ToArrayAsync(ct);
@@ -146,7 +131,11 @@ public sealed partial class SalesControlService(ApplicationDbContext db, ICurren
     {
         var user = await User(ReportPermissionCodes.View, ct); Paging(page, size); var entry = await Entry(id, user, ct);
         var board = (await Board(user, ct))!;
-        var documents = SalesControlEngine.EffectiveDocuments(Read<ControlSnapshot>(board.SnapshotJson).Documents).Where(d => d.Op == entry.Op).ToArray();
+        var snapshot = Read<ControlSnapshot>(board.SnapshotJson);
+        if (snapshot.Selection is null || snapshot.Documents is null || snapshot.Sources is null)
+            return new([], page, size, 0);
+        var documents = (await SalesControlRmfc.Read(db, user, snapshot, board.UpdatedAt,
+            snapshot.Sources.Any(source => source.Kind == "control-import"), ct)).Rows.Where(d => d.Op == entry.Op).ToArray();
         return new(documents.Skip((page - 1) * size).Take(size).ToArray(), page, size, documents.Length);
     }
     public async Task<ReportPage<ControlHistory>> History(Guid id, int page, int size, CancellationToken ct)

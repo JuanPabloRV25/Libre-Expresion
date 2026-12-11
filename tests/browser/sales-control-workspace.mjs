@@ -103,7 +103,7 @@ try {
   await page.locator('.control-table').getByText('Nota ficticia conservada', { exact: true }).waitFor(); assert.deepEqual(row.forecast, [{ month: '2026-11', amount: 4000000 }])
   checks.push('manual-only-save-cancel-forecast-number-formatting-and-visible-observation')
   await page.getByRole('button', { name: 'Editar seguimiento 00123' }).click(); await dialog.locator('.trafico-history').getByText('Nota ficticia conservada', { exact: true }).waitFor()
-  await dialog.getByRole('button', { name: 'Facturas y documentos', exact: true }).click(); await dialog.getByText('FE01 F1', { exact: true }).waitFor()
+  await dialog.getByRole('button', { name: 'Documentos asociados', exact: true }).click(); await dialog.getByText('FE01 F1', { exact: true }).waitFor()
   assert.equal(await dialog.getByRole('button', { name: 'Guardar seguimiento', exact: true }).count(), 0); assert.equal(await dialog.locator('textarea, select').count(), 0)
   await dialog.getByRole('navigation', { name: 'Documentos de la OP' }).getByRole('button', { name: 'Página siguiente' }).click(); await dialog.getByText('FE01 F25', { exact: true }).waitFor()
   await page.screenshot({ path: path.join(artifacts, 'documents.png'), fullPage: true })

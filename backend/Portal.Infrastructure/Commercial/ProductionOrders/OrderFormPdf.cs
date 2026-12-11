@@ -14,7 +14,7 @@ internal static class OrderFormPdf
         foreach(var key in boxes.Where(b=>b.Kind=="text"&&b.Key.Length>0&&b.Value is string).OrderBy(b=>b.Y).Select(b=>b.Key).ToArray())
         {
             var b=boxes.Single(x=>x.Key==key);var text=OrderFormTemplate.Display(b.Value,b.Key);var line="";var count=0;
-            double Measure(string value){var letters=page.MeasureText(value,(decimal)b.Size,new PdfPoint(0,0),b.Bold?bold:regular);return letters.Count==0?0:(double)letters.Max(l=>l.GlyphRectangle.Right);}
+            double Measure(string value){var letters=page.MeasureText(value,(decimal)b.PrintSize,new PdfPoint(0,0),b.Bold?bold:regular);return letters.Count==0?0:(double)letters.Max(l=>l.GlyphRectangle.Right);}
             foreach(var paragraph in text.Replace("\r","").Split('\n'))
             {
                 line="";
@@ -26,7 +26,7 @@ internal static class OrderFormPdf
                 }
                 count++;
             }
-            var need=count*(b.Size+1.2)+4;if(need<=b.H+.01)continue;
+            var need=count*(b.PrintSize+1.2)+4;if(need<=b.H+.01)continue;
             var end=b.Y+b.H;var extra=need-b.H;
             boxes=boxes.Select(x=>x.Y>=end-.01?x with{Y=x.Y+extra}:x.Y<end-.01&&x.Y+x.H>=end-.01?x with{H=x.H+extra}:x).ToList();
         }
@@ -86,7 +86,7 @@ internal static class OrderFormPdf
             }
             var text=b.Key.Length==0?b.Text:OrderFormTemplate.Display(b.Value,b.Key);
             if(string.IsNullOrEmpty(text))return;
-            var size=(decimal)b.Size;var lines=Wrap(text,b.W-1,size,b.Bold);
+            var size=(decimal)b.PrintSize;var lines=Wrap(text,b.W-1,size,b.Bold);
             while(lines.Length*((double)size+.4)+.6>b.H&&size>4.4m){size-=.2m;lines=Wrap(text,b.W-1,size,b.Bold);}
             var color=Convert.FromHexString(b.Color);page.SetTextAndFillColor(color[0],color[1],color[2]);
             var block=lines.Length*((double)size+1.2);var top=y+Math.Max(0,(b.H-block)/2);

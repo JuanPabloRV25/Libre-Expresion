@@ -62,6 +62,22 @@ public sealed partial class CommercialProductionOrderEndpointsTests
         var op=page.GetWords().Single(w=>w.Text=="OP25863");Assert.InRange(op.BoundingBox.Left,185,308);Assert.InRange(page.Height-op.BoundingBox.Top,96,115);
         using var book=new XSSFWorkbook(new MemoryStream(xlsx));var sheet=book.GetSheetAt(0);var cells=sheet.Cast<IRow>().SelectMany(r=>r.Cells).ToArray();
         Assert.Equal(1,book.NumberOfSheets);Assert.Equal("Formato OP",sheet.SheetName);Assert.Equal(9,sheet.PrintSetup.PaperSize);
+        Assert.Equal(9 / 25.4, sheet.GetMargin(MarginType.LeftMargin), 6);
+        Assert.Equal(6 / 25.4, sheet.GetMargin(MarginType.RightMargin), 6);
+        Assert.Equal(9 / 25.4, sheet.GetMargin(MarginType.TopMargin), 6);
+        Assert.Equal(9 / 25.4, sheet.GetMargin(MarginType.BottomMargin), 6);
+        foreach (var (label, points) in new (string, double)[]
+        {
+            ("ORDEN DE PRODUCCIÓN", 14), ("Reposición:", 11), ("Repetición:", 11), ("Cambio:", 11),
+            ("TAMAÑO ABIERTO(mm)\nLargo X Ancho", 12), ("TAMAÑO CERRADO(mm)\nLargo X Ancho x Alto", 12),
+            ("362 x 320", 15), ("155 x 120 x 41", 15), ("FO-011", 12),
+        })
+        {
+            var cell = Assert.Single(cells, c => c.CellType == CellType.String && c.StringCellValue == label);
+            var font = book.GetFontAt(cell.CellStyle.FontIndex);
+            Assert.Equal("Calibri", font.FontName);
+            Assert.Equal(points, font.FontHeightInPoints);
+        }
         Assert.Contains(cells,c=>c.CellType==CellType.Numeric&&c.NumericCellValue==2912500);
         Assert.Contains(cells,c=>c.CellType==CellType.Numeric&&DateUtil.IsCellDateFormatted(c)&&c.DateCellValue==new DateTime(2026,10,22));
         Assert.Contains(cells,c=>c.CellType==CellType.String&&c.StringCellValue=="=TEXTO LITERAL");

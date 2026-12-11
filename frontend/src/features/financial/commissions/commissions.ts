@@ -51,9 +51,6 @@ export const commissions = {
   review: (month: string, version: string, decision: Decision) => putJson<Period>(period(month) + '/review', { version, decision }),
   command: (month: string, version: string, name: Command, reason?: string) =>
     postJson<Period>(period(month) + '/' + name, { version, reason }),
-  excel: (month: string, preliminary: boolean, advisor?: string) => {
-    const params = new URLSearchParams({ preliminary: String(preliminary) })
-    if (advisor) params.set('advisor', advisor)
-    return getBlob(period(month) + '/excel?' + params)
-  },
+  excel: (month: string, advisor?: string) =>
+    getBlob(period(month) + '/excel' + (advisor ? '?' + new URLSearchParams({ advisor }) : '')),
 }

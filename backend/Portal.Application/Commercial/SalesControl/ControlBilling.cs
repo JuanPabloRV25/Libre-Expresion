@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Portal.Application.Commercial.Reports;
+using Portal.Application.Commercial.Rmfc;
 
 namespace Portal.Application.Commercial.SalesControl;
 
@@ -11,17 +12,18 @@ public static class ControlBilling
     public sealed record Result(ControlRow[] Rows, bool Changed, bool Complete);
 
     public static Result Reconcile(ControlRow[] rows, ControlMonthly[] baseline,
-        ControlMonthly[] current, Guid[] pendingReports)
+        ControlMonthly[] current, Guid[] pendingReports, IReadOnlyDictionary<string, string[]>? sourceIssues = null)
     {
         // The legacy snapshot split N/A into ["N", "A"]. Compare both inputs
         // with the same OP identity policy before detecting financial changes.
         var before = Groups(NormalizeOps(baseline)); var after = Groups(NormalizeOps(current));
         var deltas = new Dictionary<string, decimal>(StringComparer.Ordinal);
-        var reasons = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var reasons = sourceIssues?.ToDictionary(pair => pair.Key, pair => pair.Value.ToList(), StringComparer.Ordinal)
+            ?? new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var invoices = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         var months = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         var removedInvoices = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        var changed = false;
+        var changed = reasons.Count > 0;
         void Unknown(IEnumerable<ControlMonthly> records, string reason)
         {
             foreach (var op in records.SelectMany(r => r.Ops).Distinct(StringComparer.Ordinal))
@@ -63,7 +65,7 @@ public static class ControlBilling
             foreach (var op in affected.SelectMany(r => r.Ops).Distinct(StringComparer.Ordinal))
             {
                 var cut = rows.FirstOrDefault(r => r.Op == op)?.Calculated;
-                if (cut is not null && next.Any(n => n.Ops[0] == op && cut.Invoices.Contains(n.Number)
+                if (cut is not null && next.Any(n => n.Ops[0] == op && cut.Invoices.Any(invoice => SameInvoice(invoice, n))
                     && !previous.Any(p => p.Ops[0] == op && p.Number == n.Number)))
                 {
                     Unknown(affected.Where(r => r.Ops[0] == op), "La factura ya figura en el corte histórico y falta su partida de referencia; no se suma de nuevo.");
@@ -99,7 +101,7 @@ public static class ControlBilling
                 PendingQuantity = c.Values.UnitPrice is not null and not 0 ? pending / c.Values.UnitPrice : null,
                 Invoices = c.Invoices.Except(removedInvoices.GetValueOrDefault(row.Op) ?? []).Concat(invoices.GetValueOrDefault(row.Op) ?? []).Distinct().Order().ToArray(),
                 Months = c.Months.Concat(months.GetValueOrDefault(row.Op) ?? []).Distinct().Order().ToArray(),
-                Notes = [.. c.Notes, "Saldo actualizado con la variación de facturación mensual conciliada respecto al corte importado."] } };
+                Notes = [.. c.Notes, "Saldo actualizado con la variación de facturación conciliada respecto al corte."] } };
         }).ToArray();
         return new(result, changed, !result.Any(r => (reasons.ContainsKey(r.Op) || deltas.GetValueOrDefault(r.Op) != 0) && r.Calculated.Pending is null));
     }
@@ -110,8 +112,16 @@ public static class ControlBilling
             Number = r.Number.Trim().ToUpperInvariant(), Year = r.Date?.Year }, SalesControlEngine.Json))
         .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.Ordinal);
     private static ControlMonthly[] NormalizeOps(ControlMonthly[] rows) => rows.Select(r => r with
-        { Ops = ReportAmountPolicy.Numbers(string.Join("/", r.Ops)) }).ToArray();
+        { Ops = ReportAmountPolicy.Numbers(string.Join("/", r.Ops)), Number = RmfcIdentifiers.DocumentNumber(r.Number).ToUpperInvariant() }).ToArray();
 
+    private static bool SameInvoice(string previous, ControlMonthly current)
+    {
+        var parts = previous.Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length == 2 && SalesControlEngine.Invoice(parts[0])
+            ? SalesControlEngine.DocumentType(parts[0]) == SalesControlEngine.DocumentType(current.Type)
+                && RmfcIdentifiers.DocumentNumber(parts[1]).Equals(current.Number, StringComparison.OrdinalIgnoreCase)
+            : RmfcIdentifiers.DocumentNumber(previous).Equals(current.Number, StringComparison.OrdinalIgnoreCase);
+    }
     private static string Signature(IEnumerable<ControlMonthly> rows) => SalesControlEngine.Fingerprint(rows.Select(r =>
         JsonSerializer.Serialize(new { Type = SalesControlEngine.DocumentType(r.Type), Number = r.Number.Trim().ToUpperInvariant(),
             r.Date, r.Client, r.Amount, Ops = r.Ops.Order(StringComparer.Ordinal).ToArray() }, SalesControlEngine.Json)).Order(StringComparer.Ordinal).ToArray());

@@ -4,6 +4,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Portal.Domain.Permissions;
 using Portal.Domain.Financial.Cartera;
@@ -17,8 +19,8 @@ namespace Portal.IntegrationTests;
 
 public sealed class RoleAndPermissionEndpointsTests
 {
-    private const string SuperadminPassword = "Superadmin!42";
-    private const string LimitedPassword = "Limited!42";
+    private static readonly string SuperadminPassword = $"Aa9!{Guid.NewGuid():N}";
+    private static readonly string LimitedPassword = $"Aa9!{Guid.NewGuid():N}";
 
     [Fact]
     public async Task Endpoints_require_authentication_and_permissions()
@@ -31,6 +33,8 @@ public sealed class RoleAndPermissionEndpointsTests
         Assert.Equal(
             HttpStatusCode.Unauthorized,
             (await anonymousClient.GetAsync("/api/permissions")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await anonymousClient.GetAsync("/api/roles/permission-options")).StatusCode);
 
         await SeedSuperadminAsync(factory);
         var limitedDocument = await CreateUserAsync(factory, roleName: null);
@@ -45,6 +49,8 @@ public sealed class RoleAndPermissionEndpointsTests
         Assert.Equal(
             HttpStatusCode.Forbidden,
             (await limitedClient.GetAsync("/api/permissions")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await limitedClient.GetAsync("/api/roles/permission-options")).StatusCode);
         Assert.Equal(
             HttpStatusCode.Forbidden,
             (await SendWithCsrfAsync(
@@ -295,6 +301,106 @@ public sealed class RoleAndPermissionEndpointsTests
     }
 
     [Fact]
+    public async Task Commercial_roles_are_editable_and_provisioning_preserves_saved_choices()
+    {
+        await using var factory = new PortalApiFactory();
+        var admin = await SeedSuperadminAsync(factory);
+        using var client = factory.CreateClient();
+        Assert.Equal(HttpStatusCode.OK, (await LoginAsync(client, admin.Document, SuperadminPassword)).StatusCode);
+        var roles = await client.GetFromJsonAsync<JsonElement>("/api/roles");
+        var assistant = roles.EnumerateArray().Single(role =>
+            role.GetProperty("name").GetString() == DatabaseSeeder.CommercialAssistantRoleName);
+        Assert.False(assistant.GetProperty("isSystem").GetBoolean());
+        var roleId = assistant.GetProperty("id").GetGuid();
+        var permissions = assistant.GetProperty("permissionCodes").EnumerateArray()
+            .Select(code => code.GetString()!).Append(CommissionPermissions.View).ToArray();
+        Assert.Equal(HttpStatusCode.OK, (await SendWithCsrfAsync(client, HttpMethod.Put,
+            $"/api/roles/{roleId}/permissions", new { permissionCodes = permissions })).StatusCode);
+
+        const string name = "Auxiliar de prueba renombrado";
+        Assert.Equal(HttpStatusCode.OK, (await SendWithCsrfAsync(client, HttpMethod.Put,
+            $"/api/roles/{roleId}", new { name, description = "Perfil ficticio" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SendWithCsrfAsync(client, HttpMethod.Patch,
+            $"/api/roles/{roleId}/status", new { isActive = false })).StatusCode);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var seeder = scope.ServiceProvider.GetRequiredService<DatabaseSeeder>();
+            await seeder.SeedAsync(new DatabaseSeedSettings(admin.Document, null, null, null));
+        }
+
+        var updated = await client.GetFromJsonAsync<JsonElement>($"/api/roles/{roleId}");
+        Assert.Equal(name, updated.GetProperty("name").GetString());
+        Assert.False(updated.GetProperty("isActive").GetBoolean());
+        Assert.Equal(permissions.Order(), updated.GetProperty("permissionCodes").EnumerateArray()
+            .Select(code => code.GetString()!).Order());
+        roles = await client.GetFromJsonAsync<JsonElement>("/api/roles");
+        Assert.DoesNotContain(roles.EnumerateArray(), role =>
+            role.GetProperty("name").GetString() == DatabaseSeeder.CommercialAssistantRoleName);
+        Assert.Single(roles.EnumerateArray(), role => role.GetProperty("isSystem").GetBoolean());
+    }
+
+    [RoleMigrationFact]
+    public async Task Role_migration_changes_only_the_operation_role_protection_flags()
+    {
+        var connection = Environment.GetEnvironmentVariable("PORTAL_TEST_ROLES_POSTGRES_CONNECTION")!;
+        Assert.Equal("portal_roles_tests", new Npgsql.NpgsqlConnectionStringBuilder(connection).Database);
+        await using var factory = new PortalApiFactory(postgresConnectionString: connection,
+            disableCommercialOutboxWorker: true, disableReportJobWorker: true);
+        const string baseline = "20261201150000_AddFinancialCommissions";
+        const string migration = "20261207192000_UnprotectOperationalRoles";
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            await db.GetService<IMigrator>().MigrateAsync(baseline);
+        }
+
+        await SeedSuperadminAsync(factory);
+        await CreateUserAsync(factory, DatabaseSeeder.CommercialAssistantRoleName);
+        await using var verification = factory.Services.CreateAsyncScope();
+        var context = verification.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await context.Database.ExecuteSqlRawAsync("""
+            UPDATE "AspNetRoles" SET "IsSystem" = TRUE
+            WHERE "NormalizedName" IN ('AGENTE COMERCIAL', 'AUXILIAR COMERCIAL');
+            """);
+        var rolesBefore = await context.Roles.AsNoTracking().OrderBy(role => role.Id).ToListAsync();
+        Assert.Equal(3, rolesBefore.Count(role => role.IsSystem));
+        var membershipsBefore = await context.Set<ApplicationUserRole>().OrderBy(row => row.UserId)
+            .ThenBy(row => row.RoleId).Select(row => new { row.UserId, row.RoleId, row.AssignedAt }).ToListAsync();
+        var grantsBefore = await context.RolePermissions.OrderBy(row => row.RoleId)
+            .ThenBy(row => row.PermissionId).Select(row => new { row.RoleId, row.PermissionId, row.AssignedAt }).ToListAsync();
+
+        await context.Database.MigrateAsync();
+        await context.Database.MigrateAsync();
+        Assert.False(context.Database.HasPendingModelChanges());
+        var rolesAfter = await context.Roles.AsNoTracking().OrderBy(role => role.Id).ToListAsync();
+        Assert.Equal(rolesBefore.Select(role => (role.Id, role.Name, role.IsActive, role.UpdatedAt)),
+            rolesAfter.Select(role => (role.Id, role.Name, role.IsActive, role.UpdatedAt)));
+        Assert.Equal(DatabaseSeeder.SuperadminRoleName, Assert.Single(rolesAfter, role => role.IsSystem).Name);
+        Assert.Equal(membershipsBefore, await context.Set<ApplicationUserRole>().OrderBy(row => row.UserId)
+            .ThenBy(row => row.RoleId).Select(row => new { row.UserId, row.RoleId, row.AssignedAt }).ToListAsync());
+        Assert.Equal(grantsBefore, await context.RolePermissions.OrderBy(row => row.RoleId)
+            .ThenBy(row => row.PermissionId).Select(row => new { row.RoleId, row.PermissionId, row.AssignedAt }).ToListAsync());
+
+        if (Environment.GetEnvironmentVariable("PORTAL_ROLE_MIGRATION_SQL") is { Length: > 0 } output)
+        {
+            await File.WriteAllTextAsync(output, context.GetService<IMigrator>().GenerateScript(
+                baseline, migration, MigrationsSqlGenerationOptions.NoTransactions));
+        }
+    }
+
+    private sealed class RoleMigrationFactAttribute : FactAttribute
+    {
+        public RoleMigrationFactAttribute()
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PORTAL_TEST_ROLES_POSTGRES_CONNECTION")))
+            {
+                Skip = "Requires isolated synthetic PostgreSQL.";
+            }
+        }
+    }
+
+    [Fact]
     public async Task Permission_delegator_cannot_add_a_permission_they_do_not_have()
     {
         await using var factory = new PortalApiFactory();
@@ -304,6 +410,10 @@ public sealed class RoleAndPermissionEndpointsTests
         Assert.Equal(
             HttpStatusCode.OK,
             (await LoginAsync(client, actor.Document, LimitedPassword)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/permissions")).StatusCode);
+        var available = await client.GetFromJsonAsync<JsonElement>("/api/roles/permission-options");
+        Assert.Contains(available.EnumerateArray(), permission =>
+            permission.GetProperty("code").GetString() == CommissionPermissions.View);
 
         var response = await SendWithCsrfAsync(
             client,
