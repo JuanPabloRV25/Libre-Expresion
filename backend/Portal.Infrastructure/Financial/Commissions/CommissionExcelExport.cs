@@ -58,12 +58,15 @@ internal static class CommissionExcelExport
             report.Reviews.SelectMany(row => row.Origins.DefaultIfEmpty().Select(origin => new object?[]
                 { row.Kind, row.Label, row.Detail, row.Blocking ? "Sí" : "No", row.Decision?.Action, row.Decision?.Reason,
                     origin is null ? null : Location(origin) })));
+        Csv("Metas", ["Asesor", "Meta mensual", "Jefatura", "Otros nombres en los Excel"],
+            view.Settings.Advisors.Select(advisor => new object?[] { advisor.Name, advisor.Target,
+                advisor.Chief ? "Sí" : "No", string.Join("; ", advisor.Aliases) }));
         Csv("Tablas de comisión", ["Asesor", "Jefatura", "Línea", "Condición", "Banda desde", "Al día", "Primer tramo", "Segundo tramo",
                 "Último tramo"], view.Settings.Advisors.SelectMany(advisor => advisor.Bands.Select(band =>
             new object?[] { advisor.Name, advisor.Chief ? "Sí" : "No", band.Line, band.Credit ? "Crédito" : "Contado",
                 Percent.Of(band.Minimum / 100m), Percent.Of(band.OnTime / 100), Percent.Of(band.Early / 100),
                 Percent.Of(band.Late / 100), Percent.Of(band.Final / 100) })));
-        Csv("Archivos de origen", ["Archivo", "Insumos", "SHA-256"], report.Sources.Select(file =>
+        Csv("Archivos de origen", ["Archivo", "Insumos", "SHA-256"], view.Files.Concat(report.Sources).DistinctBy(file => file.Id).Select(file =>
             new object?[] { file.Name, string.Join(", ", file.Kinds), file.Hash }));
         using var content = new MemoryStream();
         book.Write(content, true);

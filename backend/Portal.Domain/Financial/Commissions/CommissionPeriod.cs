@@ -34,3 +34,14 @@ public sealed class CommissionSettlement
     public string InvoiceKey { get; init; } = "";
     public DateOnly Month { get; init; }
 }
+
+public sealed class CommissionDelivery
+{
+    public Guid Id { get; init; }
+    public DateOnly Month { get; init; }
+    public Guid RecipientId { get; init; }
+    public Guid SenderId { get; init; }
+    public string Advisor { get; init; } = "";
+    public DateTimeOffset SentAt { get; init; }
+    public DateTimeOffset? ReadAt { get; set; }
+}

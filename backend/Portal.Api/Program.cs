@@ -290,6 +290,19 @@ if (string.Equals(portalOperation, "optimize-commercial-storage", StringComparis
     return;
 }
 
+if (portalOperation == "migrate-financial-commission-deliveries")
+{
+    if (!app.Environment.IsDevelopment()) throw new InvalidOperationException("Commission deliveries migration requires Development.");
+    await using var scope = app.Services.CreateAsyncScope();
+    var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+    const string expected = "20261214160000_AddCommissionDeliveries";
+    var pending = (await db.Database.GetPendingMigrationsAsync()).ToArray();
+    if (pending.Any(id => id != expected)) throw new InvalidOperationException("Unexpected pending migrations; review the delivery scope.");
+    if (pending.Length > 0) await db.Database.MigrateAsync();
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { migration = expected, applied = pending.Length }));
+    return;
+}
+
 if (portalOperation == "migrate-financial-cartera-recipients")
 {
     if (!app.Environment.IsDevelopment()) throw new InvalidOperationException("Cartera recipients migration requires Development.");

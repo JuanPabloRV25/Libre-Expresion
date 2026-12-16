@@ -5,6 +5,24 @@ public static class CommissionCalculator
     private static readonly HashSet<string> SpecialReceipts = ["100", "167", "168", "169", "170", "171"];
     private static readonly string[] Rolls = ["BOND", "TERMICO", "ROLLO", "ROLLOS", "ROLLOS PT", "ROLLOS CHANCE"];
 
+    public static string[] AdvisorSuggestions(DateOnly month, CommissionInputs inputs)
+    {
+        var next = month.AddMonths(1);
+        bool InMonth(DateOnly day) => day >= month && day < next;
+        bool HasName(string value) => value.Length <= 160 && value.Any(char.IsLetter) &&
+            !value.Any(ch => ch is >= '\u4e00' and <= '\u9fff');
+        var invoices = inputs.Invoices.ToLookup(row => (row.Year, CommissionText.Number(row.Number)));
+        var salesNames = inputs.Sales.Where(row => InMonth(row.Day))
+            .Select(row => invoices[(row.Day.Year, CommissionText.Number(row.Number))]
+                .Where(info => SameCustomer(row.Nit, row.Customer, info) && HasName(info.Advisor))
+                .Select(info => info.Advisor.Trim()).DistinctBy(CommissionText.Key).Take(2).ToArray())
+            .Where(names => names.Length == 1).Select(names => names[0]);
+        return inputs.Receipts.Where(row => InMonth(row.Collected)).Select(row => row.Advisor)
+            .Concat(inputs.CommercialSales.Where(row => InMonth(row.Day)).Select(row => row.Advisor))
+            .Concat(salesNames).Select(name => name.Trim()).Where(HasName)
+            .DistinctBy(CommissionText.Key).OrderBy(CommissionText.Key).ToArray();
+    }
+
     public static void Validate(CommissionSettings? settings)
     {
         if (settings?.Advisors is not { Length: > 0 and <= 200 } advisors ||

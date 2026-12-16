@@ -21,7 +21,29 @@ internal static class CommissionExcelReader
     ];
     private static readonly string[] SaleTypes = ["FE01", "NE01", "NCNR"];
 
-    public static CommissionInputs Read(DateOnly period, IEnumerable<WorkbookInput> books)
+    public static (DateOnly Month, CommissionInputs Inputs) ReadUpload(IEnumerable<WorkbookInput> books)
+    {
+        var inputs = Read(books);
+        if (inputs.Issues.Any(issue => issue.Description == "Fecha MCNFECHA inválida."))
+            throw new CommissionException("Cuenta 4 contiene movimientos con fecha inválida. Revisa MCNFECHA para detectar el período.");
+        var months = inputs.Sales.Select(row => new DateOnly(row.Day.Year, row.Day.Month, 1)).Distinct().ToArray();
+        if (months.Length == 0)
+            throw new CommissionException("No se detectó el período. Adjunta una Cuenta 4 con movimientos de un mes.");
+        if (months.Length > 1)
+            throw new CommissionException("Cuenta 4 contiene movimientos de varios meses. Adjunta el Excel de un solo mes.");
+
+        var month = months[0];
+        var nextMonth = month.AddMonths(1);
+        var label = month.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+        if (inputs.Receipts.Length > 0 && !inputs.Receipts.Any(row => row.Collected >= month && row.Collected < nextMonth))
+            throw new CommissionException($"COM003 no contiene recaudos del período {label} detectado en Cuenta 4.");
+        if (inputs.CommercialSales.Length > 0 && !inputs.CommercialSales.Any(row => row.Day >= month && row.Day < nextMonth))
+            throw new CommissionException($"Ventas Mes no contiene ventas del período {label} detectado en Cuenta 4.");
+
+        return (month, inputs with { Invoices = [.. inputs.Invoices.Select(row => row.Year == 0 ? row with { Year = month.Year } : row)] });
+    }
+
+    private static CommissionInputs Read(IEnumerable<WorkbookInput> books)
     {
         var files = new List<CommissionFile>();
         var sales = new List<CommissionSale>();
@@ -84,7 +106,7 @@ internal static class CommissionExcelReader
                             case "costos":
                                 var invoice = cells.Text(0);
                                 if (invoice is "" or "." or "0") break;
-                                invoices.Add(new(origin, yearSheet ? year : period.Year, invoice, cells.Text(1), cells.Text(2),
+                                invoices.Add(new(origin, yearSheet ? year : 0, invoice, cells.Text(1), cells.Text(2),
                                     cells.Optional("NOMBRE CLIENTE", "CLIENTE"), cells.Optional("NIT")));
                                 break;
                             case "ventas":

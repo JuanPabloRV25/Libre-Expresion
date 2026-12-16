@@ -11,8 +11,14 @@ namespace Portal.Infrastructure.Financial.Commissions;
 public sealed class CommissionService(ApplicationDbContext db, TimeProvider time)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private const string ReviewStatus = "En revisión";
 
     public async Task<string[]> Periods(CancellationToken ct) => (await db.Set<CommissionPeriod>().AsNoTracking()
+        .OrderByDescending(period => period.Month).Select(period => period.Month).ToArrayAsync(ct))
+        .Select(period => period.ToString("yyyy-MM")).ToArray();
+
+    public async Task<string[]> PendingReviews(CancellationToken ct) => (await db.Set<CommissionPeriod>().AsNoTracking()
+        .Where(period => period.Status == ReviewStatus)
         .OrderByDescending(period => period.Month).Select(period => period.Month).ToArrayAsync(ct))
         .Select(period => period.ToString("yyyy-MM")).ToArray();
 
@@ -24,8 +30,22 @@ public sealed class CommissionService(ApplicationDbContext db, TimeProvider time
             : View(period, Read(period.Data));
     }
 
+    public async Task<CommissionUploadPreview> PreviewUpload((string Name, byte[] Bytes)[] books, CancellationToken ct)
+    {
+        var prepared = books.Select(book => new CommissionExcelReader.WorkbookInput(
+            Guid.NewGuid(), book.Name, Convert.ToHexStringLower(SHA256.HashData(book.Bytes)), book.Bytes)).ToArray();
+        if (prepared.Select(book => book.Hash).Distinct().Count() != prepared.Length)
+            throw new CommissionException("El mismo Excel se adjuntó más de una vez.");
+        var (month, inputs) = CommissionExcelReader.ReadUpload(prepared);
+        var existing = await db.Set<CommissionPeriod>().AsNoTracking().Where(row => row.Month == month)
+            .Select(row => new { row.Version, row.Status }).SingleOrDefaultAsync(ct);
+        return new(month, existing?.Version ?? Guid.Empty, existing?.Status ?? "Sin archivos", existing is not null,
+            UploadFingerprint(prepared), inputs.Sales.Min(row => row.Day), inputs.Sales.Max(row => row.Day),
+            inputs.Sales.Length, inputs.Receipts.Count(row => row.Collected >= month && row.Collected < month.AddMonths(1)));
+    }
+
     public async Task<CommissionView> Upload(DateOnly month, Guid version, (string Name, byte[] Bytes)[] books,
-        Guid actor, CancellationToken ct)
+        Guid actor, CancellationToken ct, string? previewFingerprint = null)
     {
         if (books.Length is 0 or > 5)
             throw new CommissionException("Adjunta entre uno y cinco archivos Excel.");
@@ -60,14 +80,32 @@ public sealed class CommissionService(ApplicationDbContext db, TimeProvider time
             }
             prepared.Add(new(id, name, hash, bytes));
         }
-        var inputs = CommissionExcelReader.Read(month, prepared);
+        if (previewFingerprint is not null && previewFingerprint != UploadFingerprint(prepared))
+            throw new CommissionException("Los archivos cambiaron. Revísalos nuevamente antes de guardar.", 409);
+        var (detected, inputs) = CommissionExcelReader.ReadUpload(prepared);
+        if (detected != month)
+            throw new CommissionException("Los Excel no pertenecen al período confirmado.", 409);
         var prior = Read(period.Data);
         if (prior.Inputs.Files.Select(file => file.Hash).Order().SequenceEqual(inputs.Files.Select(file => file.Hash).Order()))
+            return View(period, prior);
+        if (prior.Inputs.Files.Length > 0)
+            inputs = CommissionPartialUpload.Update(prior.Inputs, inputs);
+        if (JsonSerializer.Serialize(inputs, Json) == JsonSerializer.Serialize(prior.Inputs, Json))
             return View(period, prior);
         db.AddRange(sources);
         return await Save(period, prior with { Inputs = inputs, Calculation = null }, actor, "Carga de Excel",
             string.Join(", ", inputs.Files.Select(file => file.Name)), ct);
     }
+
+    public async Task<string[]> AdvisorSuggestions(DateOnly month, CancellationToken ct)
+    {
+        var value = await db.Set<CommissionPeriod>().AsNoTracking().Where(row => row.Month == month)
+            .Select(row => row.Data).SingleOrDefaultAsync(ct);
+        return value is null ? [] : CommissionCalculator.AdvisorSuggestions(month, Read(value).Inputs);
+    }
+
+    private static string UploadFingerprint(IEnumerable<CommissionExcelReader.WorkbookInput> books) =>
+        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(books.Select(book => new { book.Name, book.Hash }))));
 
     public async Task<CommissionView> SetRules(DateOnly month, CommissionRulesChange request, Guid actor, CancellationToken ct)
     {
@@ -128,14 +166,14 @@ public sealed class CommissionService(ApplicationDbContext db, TimeProvider time
         var calculation = await Calculate(month, data, ct);
         if (!calculation.Ready)
             throw new CommissionException("Resuelve las novedades pendientes antes de enviar a revisión.");
-        period.Status = "En revisión";
+        period.Status = ReviewStatus;
         return await Save(period, data with { Calculation = calculation }, actor, "Envío a revisión", null, ct);
     }
 
     public async Task<CommissionView> Decide(DateOnly month, CommissionChange request, bool approve, Guid actor, CancellationToken ct)
     {
         var (period, data) = await Load(month, request.Version, ct);
-        if (period.Status != "En revisión" || data.Calculation is null || !data.Calculation.Ready)
+        if (period.Status != ReviewStatus || data.Calculation is null || !data.Calculation.Ready)
             throw new CommissionException("La liquidación debe estar en revisión y sin novedades pendientes.", 409);
         if (!approve)
         {

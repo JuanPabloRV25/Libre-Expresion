@@ -57,6 +57,18 @@ public sealed record CommissionData(CommissionInputs Inputs, CommissionSettings 
 }
 public sealed record CommissionView(DateOnly Month, Guid Version, string Status, CommissionFile[] Files, bool Complete,
     CommissionSettings Settings, CommissionCalculation? Calculation, CommissionEvent[] History);
+public sealed record CommissionUploadPreview(DateOnly Month, Guid Version, string Status, bool Exists, string Fingerprint,
+    DateOnly FirstDay, DateOnly LastDay, int SalesCount, int ReceiptCount);
+public sealed record CommissionRecipient(Guid UserId, string Name, string Advisor, bool Delivered);
+public sealed record CommissionDeliveryRequest(Guid Version, Guid[] Recipients);
+public sealed record CommissionDeliveryNotice(Guid Id, DateOnly Month, DateTimeOffset SentAt, bool Read);
+public sealed record CommissionPersonalSummary(string Advisor, decimal Sales, decimal? CommercialSales, decimal? Target,
+    decimal? Attainment, decimal Collections, decimal Commission);
+public sealed record CommissionPersonalInvoice(string Invoice, string Customer, string? Line, DateOnly? PaidOn,
+    decimal Collected, decimal? Rate, decimal Commission, string State);
+public sealed record CommissionPersonalSale(string Document, DateOnly Day, string Customer, string? Line, decimal Net, string State);
+public sealed record CommissionPersonalResult(DateOnly Month, CommissionPersonalSummary Summary, CommissionBand[] Bands,
+    CommissionPersonalInvoice[] Invoices, CommissionPersonalSale[] Sales);
 public sealed record CommissionChange(Guid Version, string? Reason);
 public sealed record CommissionRulesChange(Guid Version, CommissionSettings Settings);
 public sealed record CommissionDecisionChange(Guid Version, CommissionDecision Decision);

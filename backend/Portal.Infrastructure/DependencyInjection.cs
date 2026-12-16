@@ -100,6 +100,7 @@ public static class DependencyInjection
         services.AddScoped<Portal.Infrastructure.Financial.Cartera.CarteraService>();
         services.AddScoped<Portal.Infrastructure.Financial.Cartera.CarteraOperations>();
         services.AddScoped<Portal.Infrastructure.Financial.Commissions.CommissionService>();
+        services.AddScoped<Portal.Infrastructure.Financial.Commissions.CommissionDeliveryService>();
         services.AddScoped<IProductionOrderService, ProductionOrderService>();
         services.AddScoped<Portal.Application.Commercial.Reports.ICommercialReportService, Portal.Infrastructure.Commercial.Reports.CommercialReportService>();
         services.AddScoped<Portal.Application.Commercial.Rmfc.IRmfcReportService, Portal.Infrastructure.Commercial.Rmfc.RmfcReportService>();

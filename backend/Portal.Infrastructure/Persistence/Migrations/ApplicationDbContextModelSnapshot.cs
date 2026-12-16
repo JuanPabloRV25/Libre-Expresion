@@ -23,6 +23,22 @@ namespace Portal.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Portal.Domain.Financial.Commissions.CommissionDelivery", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<DateOnly>("Month").HasColumnType("date");
+                    b.Property<Guid>("RecipientId").HasColumnType("uuid");
+                    b.Property<Guid>("SenderId").HasColumnType("uuid");
+                    b.Property<string>("Advisor").IsRequired().HasMaxLength(160).HasColumnType("character varying(160)");
+                    b.Property<DateTimeOffset>("SentAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTimeOffset?>("ReadAt").HasColumnType("timestamp with time zone");
+                    b.HasKey("Id");
+                    b.HasIndex("Month");
+                    b.HasIndex("RecipientId", "Month").IsUnique();
+                    b.HasIndex("SenderId");
+                    b.ToTable("FinancialCommissionDeliveries");
+                });
+
             modelBuilder.Entity("Portal.Domain.Financial.Commissions.CommissionPeriod", b =>
                 {
                     b.Property<DateOnly>("Month").HasColumnType("date");
@@ -150,6 +166,19 @@ namespace Portal.Infrastructure.Persistence.Migrations
                     b.HasIndex("RoleId");
 
                     b.ToTable("AspNetRoleClaims", (string)null);
+                });
+
+            modelBuilder.Entity("Portal.Domain.Financial.Commissions.CommissionDelivery", b =>
+                {
+                    b.HasOne("Portal.Domain.Financial.Commissions.CommissionPeriod", null)
+                        .WithMany().HasForeignKey("Month").OnDelete(DeleteBehavior.Restrict).IsRequired()
+                        .HasConstraintName("FK_CommissionDeliveries_Period");
+                    b.HasOne("Portal.Infrastructure.Identity.ApplicationUser", null)
+                        .WithMany().HasForeignKey("RecipientId").OnDelete(DeleteBehavior.Restrict).IsRequired()
+                        .HasConstraintName("FK_CommissionDeliveries_Recipient");
+                    b.HasOne("Portal.Infrastructure.Identity.ApplicationUser", null)
+                        .WithMany().HasForeignKey("SenderId").OnDelete(DeleteBehavior.Restrict).IsRequired()
+                        .HasConstraintName("FK_CommissionDeliveries_Sender");
                 });
 
             modelBuilder.Entity("Portal.Domain.Financial.Commissions.CommissionSource", b =>

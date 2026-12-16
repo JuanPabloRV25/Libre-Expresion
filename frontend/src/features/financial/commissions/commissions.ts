@@ -33,19 +33,56 @@ export interface Period {
   month: string; version: string; status: string; complete: boolean; settings: Settings
   files: Source[]; calculation: Calculation | null; history: { at: string; actor: string; action: string; detail: string | null }[]
 }
+export interface UploadPreview {
+  month: string; version: string; status: string; exists: boolean; fingerprint: string
+  firstDay: string; lastDay: string; salesCount: number; receiptCount: number
+}
+export interface CommissionRecipient { userId: string; name: string; advisor: string; delivered: boolean }
+export interface CommissionNotice { id: string; month: string; sentAt: string; read: boolean }
+export interface PersonalResult {
+  month: string; summary: Omit<Totals, 'chiefCommission'>; bands: Band[];
+  invoices: Pick<Invoice, 'invoice' | 'customer' | 'line' | 'paidOn' | 'collected' | 'rate' | 'commission' | 'state'>[];
+  sales: { document: string; day: string; customer: string; line: string | null; net: number; state: string }[];
+}
 type Command = 'calculate' | 'submit' | 'approve' | 'return'
 
 const base = '/financial/commissions/periods'
 const period = (month: string) => base + '/' + encodeURIComponent(month)
+const monthFormat = new Intl.DateTimeFormat('es-CO', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+
+export const commissionReviewChanged = 'commission-review-changed'
+export function monthLabel(month: string) {
+  const date = new Date(`${month.slice(0, 7)}-01T00:00:00Z`)
+  const label = monthFormat.format(date)
+  return label.charAt(0).toLocaleUpperCase('es-CO') + label.slice(1)
+}
+
+export function periodLabel(month: string) {
+  const first = new Date(`${month.slice(0, 7)}-01T00:00:00Z`)
+  const last = new Date(first)
+  last.setUTCMonth(last.getUTCMonth() + 1, 0)
+  return `1 al ${last.getUTCDate()} de ${monthFormat.format(first)}`
+}
+
+function uploadForm(files: File[]) {
+  const form = new FormData()
+  files.forEach(file => form.append('files', file))
+  return form
+}
 
 export const commissions = {
   periods: () => getJson<string[]>(base),
+  pendingReviews: (signal: AbortSignal) => getJson<string[]>('/financial/commissions/reviews/pending', signal),
   period: (month: string) => getJson<Period>(period(month)),
-  upload(month: string, version: string, sources: File[]) {
-    const form = new FormData()
-    form.set('version', version)
-    sources.forEach(file => form.append('files', file))
-    return mutateForm<Period>('POST', period(month) + '/excel', form)
+  advisorSuggestions: (month: string, signal: AbortSignal) => getJson<string[]>(period(month) + '/advisor-suggestions', signal),
+  previewUpload(files: File[]) {
+    return mutateForm<UploadPreview>('POST', '/financial/commissions/imports/preview', uploadForm(files))
+  },
+  upload(preview: UploadPreview, files: File[]) {
+    const form = uploadForm(files)
+    form.set('version', preview.version)
+    form.set('fingerprint', preview.fingerprint)
+    return mutateForm<Period>('POST', period(preview.month.slice(0, 7)) + '/excel', form)
   },
   rules: (month: string, version: string, settings: Settings) => putJson<Period>(period(month) + '/rules', { version, settings }),
   review: (month: string, version: string, decision: Decision) => putJson<Period>(period(month) + '/review', { version, decision }),
@@ -53,4 +90,14 @@ export const commissions = {
     postJson<Period>(period(month) + '/' + name, { version, reason }),
   excel: (month: string, advisor?: string) =>
     getBlob(period(month) + '/excel' + (advisor ? '?' + new URLSearchParams({ advisor }) : '')),
+  recipients: (month: string) => getJson<CommissionRecipient[]>(period(month) + '/recipients'),
+  deliver: (month: string, version: string, recipients: string[]) =>
+    postJson<CommissionRecipient[]>(period(month) + '/deliveries', { version, recipients }),
+}
+
+const inbox = '/profile/commission-notices'
+export const commissionInbox = {
+  list: (signal: AbortSignal) => getJson<CommissionNotice[]>(inbox, signal),
+  detail: (id: string, signal: AbortSignal) => getJson<PersonalResult>(inbox + '/' + encodeURIComponent(id), signal),
+  read: (id: string) => postJson<boolean>(inbox + '/' + encodeURIComponent(id) + '/read'),
 }

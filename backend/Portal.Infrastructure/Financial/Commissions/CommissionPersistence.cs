@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Portal.Domain.Financial.Commissions;
+using Portal.Infrastructure.Identity;
 
 namespace Portal.Infrastructure.Financial.Commissions;
 
@@ -40,5 +41,22 @@ internal sealed class CommissionSettlementConfiguration : IEntityTypeConfigurati
         builder.Property(settlement => settlement.InvoiceKey).HasMaxLength(180);
         builder.HasOne<CommissionPeriod>().WithMany().HasForeignKey(settlement => settlement.Month)
             .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_FinancialCommissionSettlements_Periods_Month");
+    }
+}
+
+internal sealed class CommissionDeliveryConfiguration : IEntityTypeConfiguration<CommissionDelivery>
+{
+    public void Configure(EntityTypeBuilder<CommissionDelivery> builder)
+    {
+        builder.ToTable("FinancialCommissionDeliveries");
+        builder.HasKey(delivery => delivery.Id);
+        builder.Property(delivery => delivery.Advisor).HasMaxLength(160).IsRequired();
+        builder.HasIndex(delivery => new { delivery.RecipientId, delivery.Month }).IsUnique();
+        builder.HasOne<CommissionPeriod>().WithMany().HasForeignKey(delivery => delivery.Month)
+            .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_CommissionDeliveries_Period");
+        builder.HasOne<ApplicationUser>().WithMany().HasForeignKey(delivery => delivery.RecipientId)
+            .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_CommissionDeliveries_Recipient");
+        builder.HasOne<ApplicationUser>().WithMany().HasForeignKey(delivery => delivery.SenderId)
+            .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_CommissionDeliveries_Sender");
     }
 }
