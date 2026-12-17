@@ -64,9 +64,17 @@ internal static class OrderFormPdf
             }
             return lines.ToArray();
         }
-        var pageOffset=0d;
+        // Align the reference frame with the printable area without stretching rows or type.
+        var leftEdge = boxes.Min(b => b.X);
+        var referenceWidth = boxes.Max(b => b.X + b.W) - leftEdge;
+        const double printableWidth = width - 72 * (OrderFormTemplate.LeftMargin + OrderFormTemplate.RightMargin);
+        var horizontalScale = printableWidth / referenceWidth;
+        double PrintX(double x) => OrderFormTemplate.LeftMargin * 72 + (x - leftEdge) * horizontalScale;
+        var firstOffset = boxes.Min(b => b.Y) - OrderFormTemplate.TopMargin * 72;
+        var pageOffset = firstOffset;
         void Draw(OrderFormTemplate.Box b)
         {
+            b = b with { X = PrintX(b.X), W = b.W * horizontalScale };
             var y=b.Y-pageOffset;var bottom=height-y-b.H;
             if(b.Kind!="outline"&&b.Fill!="FFFFFF")
             {var rgb=Convert.FromHexString(b.Fill);page.SetTextAndFillColor(rgb[0],rgb[1],rgb[2]);page.DrawRectangle(new PdfPoint(b.X,bottom),(decimal)b.W,(decimal)b.H,0,fill:true);}
@@ -75,7 +83,7 @@ internal static class OrderFormPdf
             if(b.Kind=="logo")
             {
                 page.AddPng(OrderFormTemplate.Resource("Portal.OrderLogo"), new PdfRectangle(
-                    OrderFormTemplate.LogoLeft,height-y-OrderFormTemplate.LogoHeight,OrderFormTemplate.LogoRight,height-y));
+                    PrintX(OrderFormTemplate.LogoLeft),height-y-OrderFormTemplate.LogoHeight,PrintX(OrderFormTemplate.LogoRight),height-y));
                 return;
             }
             if(b.Kind=="check")
@@ -98,10 +106,20 @@ internal static class OrderFormPdf
             }
         }
         // Ordinary forms remain one A4 page, with no footer or approval metadata.
+        var header = boxes.Where(b => b.Y < 61).ToArray();
+        // The repeated two-line instruction extends below the logo and title.
+        var continuationTop = header.Max(b => b.Y + b.H) - firstOffset + 3;
+        const double printableBottom = height - 72 * OrderFormTemplate.BottomMargin;
         foreach(var band in boxes.GroupBy(b=>b.Y).OrderBy(g=>g.Key))
         {
-            if(band.Key-pageOffset+band.Max(b=>b.H)>height-26&&band.Key-pageOffset>70)
-            {page=builder.AddPage(width,height);pageOffset=band.Key-70;foreach(var head in boxes.Where(b=>b.Y<61))Draw(head with{Y=head.Y+pageOffset});}
+            var top = band.Key - pageOffset;
+            if (top + band.Max(b => b.H) > printableBottom && top > continuationTop + .01)
+            {
+                page=builder.AddPage(width,height);
+                pageOffset=firstOffset;
+                foreach(var head in header)Draw(head);
+                pageOffset = band.Key - continuationTop;
+            }
             foreach(var b in band)Draw(b);
         }
         return builder.Build();

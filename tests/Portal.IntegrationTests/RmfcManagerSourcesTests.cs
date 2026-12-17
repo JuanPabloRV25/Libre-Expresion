@@ -8,6 +8,7 @@ using NPOI.XSSF.UserModel;
 using Portal.Application.Commercial.Reports;
 using Portal.Application.Commercial.Rmfc;
 using Portal.Domain.Commercial.Reports;
+using Portal.Infrastructure.Commercial.Reports;
 using Portal.Infrastructure.Commercial.Rmfc;
 using Portal.Infrastructure.Persistence;
 
@@ -163,6 +164,80 @@ public sealed partial class CommercialProductionOrderEndpointsTests
         var next = await CreateRmfc(client, bytes); Assert.Equal(first.Id, next.Id);
         Assert.Equal("900", next.Rows[0].Documents[1].DocumentNumber); Assert.Equal("4500", next.Rows[0].Op);
         Assert.Null(next.Rows[0].SelectedHistoryId); // Explicit numeric OP, no invented historical record.
+    }
+
+    [Fact]
+    public async Task Rmfc_Manager_missing_gross_does_not_block_document_links_or_relax_sales()
+    {
+        using var book = new XSSFWorkbook(new MemoryStream(ManagerDocumentFile()));
+        var sheet = book.GetSheetAt(0);
+        var row = sheet.GetRow(1);
+        row.RemoveCell(row.GetCell(4));
+        sheet.CreateRow(2).CreateCell(0).SetCellValue(".");
+        using var stream = new MemoryStream();
+        book.Write(stream, true);
+        var manager = stream.ToArray();
+        var error = Assert.Throws<ReportValidationException>(() =>
+            ReportExcel.ReadSales(manager, Guid.NewGuid(), "Manager.xlsx", "sha", preparationMode: true));
+        Assert.Contains("VALOR_BRUT", error.Message);
+        Assert.Single(RmfcExcel.ReadManagerLinks(manager, Guid.NewGuid(), "Manager.xlsx", "sha"));
+
+        await using var factory = new PortalApiFactory();
+        var admin = await SeedSuperadminAsync(factory);
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
+        await LoginAsync(client, admin.Document);
+        await AddManagerDocumentSource(factory, admin.Id, manager);
+        var report = await CreateRmfc(client, ManagerRmfcFile());
+        var result = Assert.Single(report.Rows);
+        Assert.Equal("900", result.Documents[1].DocumentNumber);
+        Assert.Equal("4500", result.Op);
+        Assert.Equal(10m, result.Partial);
+        Assert.Equal(2m, result.Quantity);
+    }
+
+    [Theory]
+    [InlineData("invalid")]
+    [InlineData("zero")]
+    [InlineData("absent")]
+    public void Rmfc_Manager_documentary_fields_are_independent_of_gross(string mode)
+    {
+        using var book = new XSSFWorkbook(new MemoryStream(ManagerDocumentFile()));
+        var sheet = book.GetSheetAt(0);
+        if (mode == "absent") sheet.GetRow(0).RemoveCell(sheet.GetRow(0).GetCell(4));
+        if (mode == "zero") sheet.GetRow(1).GetCell(4).SetCellValue(0d);
+        if (mode == "invalid") sheet.GetRow(1).GetCell(4).SetCellValue("pendiente");
+        using var stream = new MemoryStream();
+        book.Write(stream, true);
+        var link = Assert.Single(RmfcExcel.ReadManagerLinks(stream.ToArray(), Guid.NewGuid(), "Manager.xlsx", "sha"));
+        Assert.Equal(("900", "005", "4500"), (link.Invoice, link.Remission, link.Op));
+    }
+
+    [Fact]
+    public void Rmfc_Manager_invalid_document_date_identifies_the_actual_sales_source()
+    {
+        using var book = new XSSFWorkbook(new MemoryStream(ManagerDocumentFile()));
+        var sheet = book.GetSheetAt(0);
+        sheet.GetRow(1).GetCell(1).SetCellValue("fecha inválida");
+        using var stream = new MemoryStream();
+        book.Write(stream, true);
+        var error = Assert.Throws<RmfcValidationException>(() =>
+            RmfcExcel.ReadManagerLinks(stream.ToArray(), Guid.NewGuid(), "Manager.xlsx", "sha"));
+        Assert.Contains("Manager.xlsx", error.Message);
+        Assert.Contains(sheet.SheetName, error.Message);
+        Assert.Contains("FECHA en la fila 2", error.Message);
+    }
+
+    [Fact]
+    public void Rmfc_Manager_ignores_archived_tabs_of_a_final_sales_workbook()
+    {
+        using var book = new XSSFWorkbook(new MemoryStream(ManagerDocumentFile()));
+        book.SetSheetName(0, "Archivo");
+        var header = book.CreateSheet("VENTAS").CreateRow(0);
+        for (var i = 0; i < ReportExcel.OutputHeaders.Length; i++)
+            header.CreateCell(i).SetCellValue(ReportExcel.OutputHeaders[i]);
+        using var stream = new MemoryStream();
+        book.Write(stream, true);
+        Assert.Empty(RmfcExcel.ReadManagerLinks(stream.ToArray(), Guid.NewGuid(), "Mes.xlsx", "sha"));
     }
 
     [Fact]

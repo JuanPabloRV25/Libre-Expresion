@@ -48,6 +48,12 @@ public sealed partial class CommercialProductionOrderEndpointsTests
         if(artifacts is not null){Directory.CreateDirectory(artifacts);await File.WriteAllBytesAsync(Path.Combine(artifacts,"form-v3.pdf"),bytes);await File.WriteAllBytesAsync(Path.Combine(artifacts,"form-v3.xlsx"),xlsx);}
         using var pdf=PdfDocument.Open(bytes);var page=Assert.Single(pdf.GetPages());var text=page.Text;
         Assert.InRange(page.Width,595,596);Assert.InRange(page.Height,841,843);
+        var frame = page.ExperimentalAccess.Paths.Select(path => path.GetBoundingRectangle())
+            .Where(rect => rect.HasValue).Select(rect => rect.GetValueOrDefault()).ToArray();
+        Assert.Equal(9, frame.Min(r => r.Left) * 25.4 / 72, 2);
+        Assert.Equal(6, (page.Width - frame.Max(r => r.Right)) * 25.4 / 72, 2);
+        Assert.Equal(9, (page.Height - frame.Max(r => r.Top)) * 25.4 / 72, 2);
+        Assert.True(frame.Min(r => r.Bottom) >= 9 * 72 / 25.4);
         var labels = new[] { "FO-011", "Version: 3", "25-nov-26", "PREFIJO - N° ORDEN DE PRODUCCIÓN", "N° COTIZACIÓN",
             "FECHA DE SOLICITUD", "1. INFORMACIÓN DEL CLIENTE", "2. CARACTERISITCAS DEL PEDIDO", "CONVERSIÓN DE PAPEL",
             "TAMAÑO ABIERTO(mm)", "TAMAÑO CERRADO(mm)", "3. MATERIALES", "4. IMPRESIÓN", "5. ACABADOS", "6. TROQUELADO",
@@ -66,9 +72,14 @@ public sealed partial class CommercialProductionOrderEndpointsTests
         Assert.Equal(6 / 25.4, sheet.GetMargin(MarginType.RightMargin), 6);
         Assert.Equal(9 / 25.4, sheet.GetMargin(MarginType.TopMargin), 6);
         Assert.Equal(9 / 25.4, sheet.GetMargin(MarginType.BottomMargin), 6);
+        Assert.Equal(8 / 25.4, sheet.PrintSetup.HeaderMargin, 6);
+        Assert.Equal(8 / 25.4, sheet.PrintSetup.FooterMargin, 6);
+        Assert.True(sheet.FitToPage);
+        Assert.Equal(1, sheet.PrintSetup.FitWidth);
+        Assert.Equal(1, sheet.PrintSetup.FitHeight);
         foreach (var (label, points) in new (string, double)[]
         {
-            ("ORDEN DE PRODUCCIÓN", 14), ("Reposición:", 11), ("Repetición:", 11), ("Cambio:", 11),
+            ("ORDEN DE PRODUCCIÓN", 14), ("Trabajo\nnuevo:", 11), ("Reposición:", 11), ("Repetición:", 11), ("Cambio:", 11),
             ("TAMAÑO ABIERTO(mm)\nLargo X Ancho", 12), ("TAMAÑO CERRADO(mm)\nLargo X Ancho x Alto", 12),
             ("362 x 320", 15), ("155 x 120 x 41", 15), ("FO-011", 12),
         })

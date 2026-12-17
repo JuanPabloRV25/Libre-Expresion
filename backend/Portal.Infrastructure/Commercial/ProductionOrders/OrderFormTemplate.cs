@@ -20,6 +20,10 @@ internal static class OrderFormTemplate
     private sealed record Definition(double Width,double Height,Box[] Cells);
     private static readonly Definition Layout=JsonSerializer.Deserialize<Definition>(Resource("Portal.OrderTemplate"),new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
     internal const double PageWidth=595.2,PageHeight=841.8;
+    // Excel stores margins in inches. PDF uses 72 points per inch.
+    internal const double LeftMargin = 9 / 25.4, RightMargin = 6 / 25.4;
+    internal const double TopMargin = 9 / 25.4, BottomMargin = 9 / 25.4;
+    private const double HeaderFooterMargin = 8 / 25.4;
     // Native Excel points and printed A4 points differ by the scale of the FO-011 reference.
     private const double PrintScale = .532;
     // Calibrated against Excel's native A4 print area. Column units include Excel's padding.
@@ -228,8 +232,12 @@ internal static class OrderFormTemplate
         drawing.CreatePicture(anchor,book.AddPicture(Resource("Portal.OrderLogo"),PictureType.PNG));
         sheet.DisplayGridlines=false;sheet.PrintSetup.PaperSize=9;sheet.PrintSetup.Landscape=false;sheet.FitToPage=true;
         sheet.PrintSetup.FitWidth=1;sheet.PrintSetup.FitHeight=1;
-        sheet.SetMargin(MarginType.LeftMargin,9/25.4);sheet.SetMargin(MarginType.RightMargin,6/25.4);
-        sheet.SetMargin(MarginType.TopMargin,9/25.4);sheet.SetMargin(MarginType.BottomMargin,9/25.4);
+        sheet.SetMargin(MarginType.LeftMargin, LeftMargin);
+        sheet.SetMargin(MarginType.RightMargin, RightMargin);
+        sheet.SetMargin(MarginType.TopMargin, TopMargin);
+        sheet.SetMargin(MarginType.BottomMargin, BottomMargin);
+        sheet.PrintSetup.HeaderMargin = HeaderFooterMargin;
+        sheet.PrintSetup.FooterMargin = HeaderFooterMargin;
         book.SetPrintArea(0,0,xs.Length-2,0,ys.Length-2);
         return book;
     }

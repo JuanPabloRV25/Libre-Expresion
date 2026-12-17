@@ -944,7 +944,9 @@ public sealed partial class ProductionOrderService(
 
     private static bool CanEditCommercial(ProductionOrder order, CurrentUserInfo user) =>
         order.Status is ProductionOrderStatus.Draft or ProductionOrderStatus.CorrectionRequired
-        && (order.CommercialOwnerUserId == user.Id || Has(user.Permissions, CommercialPermissionCodes.OrdersManage))
+        && (order.CommercialOwnerUserId == user.Id
+            || Has(user.Permissions, CommercialPermissionCodes.ManageData)
+            || Has(user.Permissions, CommercialPermissionCodes.OrdersManage))
         && (Has(user.Permissions, CommercialPermissionCodes.OrdersEditCommercial)
             || Has(user.Permissions, CommercialPermissionCodes.OrdersManage));
 

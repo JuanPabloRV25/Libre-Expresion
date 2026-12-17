@@ -98,7 +98,7 @@ public sealed partial class CommercialProductionOrderEndpointsTests
         var bytes = RmfcFile(new(Quantity: 2, Partial: 0.1m), new(Quantity: 3, Partial: 0.2m));
         var report = await CreateRmfc(client, bytes);
         Assert.Equal(1, report.Version); var row = Assert.Single(report.Rows);
-        Assert.Equal(0.3m, row.Partial); Assert.Null(row.Quantity); Assert.Empty(row.Op);
+        Assert.Equal(0.3m, row.Partial); Assert.Equal(5m, row.Quantity); Assert.Empty(row.Op);
         Assert.Equal(new[] { op, otherOp }.Order(), row.CandidateIds.Order());
         Assert.Equal(2, report.SourceRows.Length);
         Assert.All(report.SourceRows, source =>
@@ -114,16 +114,17 @@ public sealed partial class CommercialProductionOrderEndpointsTests
         Assert.True(preview.IsSuccessStatusCode); Assert.Equal("0", (await preview.Content.ReadFromJsonAsync<RmfcReportDto>())!.Rows[0].Balance);
         var reopened = (await client.GetFromJsonAsync<RmfcReportDto>($"/api/commercial/rmfc/{report.Id}"))!;
         Assert.Equal(1, reopened.Version); Assert.Empty(reopened.Rows[0].Balance);
+        Assert.Equal(5m, reopened.Rows[0].Quantity);
         report = await SaveRmfc(client, report, balance);
         var beforeOp = report.TotalPending;
         report = await SaveRmfc(client, report, new() { Action = "op", RowId = row.Id, HistoryId = op });
         Assert.True(report.TotalPending < beforeOp);
         Assert.DoesNotContain(report.Findings, finding => finding.Field != "op");
-        report = await SaveRmfc(client, report, new() { Action = "quantity", RowId = row.Id, Quantity = 5 });
+        report = await SaveRmfc(client, report, new() { Action = "quantity", RowId = row.Id, Quantity = 7 });
         Assert.Empty(report.Findings);
         reopened = (await client.GetFromJsonAsync<RmfcReportDto>($"/api/commercial/rmfc/{report.Id}"))!;
         Assert.Equal(report.Version, reopened.Version); Assert.Equal("OP-001", reopened.Rows[0].Op);
-        Assert.Equal("0", reopened.Rows[0].Balance); Assert.Equal(5, reopened.Rows[0].Quantity);
+        Assert.Equal("0", reopened.Rows[0].Balance); Assert.Equal(7, reopened.Rows[0].Quantity);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/commercial/rmfc/{report.Id}/source")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await SendWithCsrfAsync(client, HttpMethod.Post, $"/api/commercial/rmfc/{report.Id}/export", new { version = report.Version })).StatusCode);
         using var workbook = new XSSFWorkbook(new MemoryStream(RmfcExcel.Write(reopened.Rows)));
@@ -132,7 +133,7 @@ public sealed partial class CommercialProductionOrderEndpointsTests
         Assert.Equal(9, sheet.GetRow(1).LastCellNum); Assert.Equal("OP-001", sheet.GetRow(1).GetCell(3).StringCellValue);
         Assert.Equal("005", sheet.GetRow(1).GetCell(5).StringCellValue);
         Assert.Equal(CellType.Numeric, sheet.GetRow(1).GetCell(0).CellType);
-        Assert.Equal(5, sheet.GetRow(1).GetCell(6).NumericCellValue);
+        Assert.Equal(7, sheet.GetRow(1).GetCell(6).NumericCellValue);
         Assert.Equal(0.3d, sheet.GetRow(1).GetCell(7).NumericCellValue);
         Assert.Equal(0, sheet.GetRow(1).GetCell(8).NumericCellValue);
         await using var scope = factory.Services.CreateAsyncScope(); var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();

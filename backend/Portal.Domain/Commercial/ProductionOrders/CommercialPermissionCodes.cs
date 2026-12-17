@@ -2,6 +2,18 @@ namespace Portal.Domain.Commercial.ProductionOrders;
 
 public static class CommercialPermissionCodes
 {
+    public const string ManageData = "commercial.reports.manage_data";
+
+    // The role stores one grant. Expand it only at request time so revocation
+    // preserves the role's separately assigned permissions.
+    public static IReadOnlyList<string> DataManagementActions { get; } = Array.AsReadOnly<string>(
+    [
+        OrdersView, OrdersCreate, OrdersEditCommercial, OrdersDelete,
+        Reports.ReportPermissionCodes.View, Reports.ReportPermissionCodes.ViewAll,
+        Reports.ReportPermissionCodes.Edit, Reports.ReportPermissionCodes.EditAll,
+        Reports.ReportPermissionCodes.Delete, Reports.ReportPermissionCodes.DeleteRows,
+    ]);
+
     public const string OrdersDelete = "commercial.production_orders.delete";
     public const string OrdersRestore = "commercial.production_orders.restore";
     public const string OrdersView = "commercial.production_orders.view";
@@ -18,6 +30,7 @@ public static class CommercialPermissionCodes
 
     public static IReadOnlyList<string> All { get; } = Array.AsReadOnly(
     [
+        ManageData,
         OrdersView,
         OrdersCreate,
         OrdersEditCommercial,

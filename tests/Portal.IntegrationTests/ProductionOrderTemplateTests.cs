@@ -59,6 +59,10 @@ public sealed partial class CommercialProductionOrderEndpointsTests
         for (var i = 0; i < 5; i++) foreach (var prefix in new[] { "MATERIAL-EXTRA-", "IMPRESION-EXTRA-", "ACABADO-EXTRA-" })
         { Assert.Contains(prefix + i, text); Assert.Contains(cells, cell => cell.CellType == CellType.String && cell.StringCellValue.Contains(prefix + i, StringComparison.Ordinal)); }
         Assert.Contains("MARCA-FINAL-OBS", text); Assert.DoesNotContain("#VALUE!", text); Assert.DoesNotContain("Versión de consulta", text);
+        var continuation = pdf.GetPage(2).GetWords().ToArray();
+        var instruction = Assert.Single(continuation, w => w.Text == "fabricación.");
+        var materials = Assert.Single(continuation, w => w.Text == "MATERIALES");
+        Assert.True(instruction.BoundingBox.Bottom > materials.BoundingBox.Top);
         foreach (var page in pdf.GetPages()) Assert.All(page.Letters, letter =>
         { Assert.InRange(letter.GlyphRectangle.Left, 0, page.Width); Assert.InRange(letter.GlyphRectangle.Right, 0, page.Width); Assert.InRange(letter.GlyphRectangle.Bottom, 0, page.Height); Assert.InRange(letter.GlyphRectangle.Top, 0, page.Height); });
         await using (var scope = factory.Services.CreateAsyncScope())

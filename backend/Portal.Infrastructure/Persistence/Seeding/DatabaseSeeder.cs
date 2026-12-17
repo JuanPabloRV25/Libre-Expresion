@@ -65,6 +65,7 @@ public sealed class DatabaseSeeder(
         new(CommercialPermissionCodes.OrdersReview, "commercial.production_orders", "review", "Revisar y devolver paquetes comerciales"),
         new(CommercialPermissionCodes.OrdersEditProduction, "commercial.production_orders", "edit_production", "Diligenciar información productiva"),
         new(CommercialPermissionCodes.OrdersComplete, "commercial.production_orders", "complete", "Finalizar órdenes de producción"),
+        new(CommercialPermissionCodes.ManageData, "commercial.reports", "manage_data", "Gestionar datos de Comercial (crear, editar y mover OP, informes mensuales y filas a la papelera)"),
         new(CommercialPermissionCodes.OrdersManage, "commercial.production_orders", "manage", "Administrar todas las órdenes"),
         new(CommercialPermissionCodes.OrdersDelete, "commercial.production_orders", "delete", "Mover órdenes a la papelera (requiere Ver órdenes)"),
         new(CommercialPermissionCodes.OrdersRestore, "commercial.production_orders", "restore", "Restaurar órdenes de la papelera (requiere Ver órdenes)"),

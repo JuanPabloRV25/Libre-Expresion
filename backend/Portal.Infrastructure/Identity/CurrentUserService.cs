@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Portal.Application.Identity;
+using Portal.Domain.Commercial.ProductionOrders;
 using Portal.Infrastructure.Persistence;
 
 namespace Portal.Infrastructure.Identity;
@@ -92,6 +93,16 @@ public sealed class CurrentUserService(
                     select permission.Code)
                 .Distinct()
                 .ToArrayAsync(cancellationToken);
+
+            if (permissions.Contains(CommercialPermissionCodes.ManageData, StringComparer.Ordinal))
+            {
+                var actions = CommercialPermissionCodes.DataManagementActions.ToArray();
+                var enabled = await dbContext.Permissions.AsNoTracking()
+                    .Where(permission => permission.IsActive && actions.Contains(permission.Code))
+                    .Select(permission => permission.Code)
+                    .ToArrayAsync(cancellationToken);
+                permissions = permissions.Union(enabled, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            }
         }
 
         return new CurrentUserInfo(

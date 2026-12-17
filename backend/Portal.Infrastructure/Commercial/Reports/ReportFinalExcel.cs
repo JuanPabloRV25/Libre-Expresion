@@ -7,14 +7,13 @@ namespace Portal.Infrastructure.Commercial.Reports;
 
 public static partial class ReportExcel
 {
-    private static SalesReportData? ReadFinalWorkbook(XSSFWorkbook workbook, Guid sourceId, string fileName, string hash)
+    internal static (ISheet Sheet, int Header, Dictionary<string, int> Columns)? FindFinalHeader(XSSFWorkbook workbook)
     {
         // Monthly workbooks also contain daily/archived tabs. An alias in the
         // primary header must never make us select one of those auxiliary tabs.
         var sheet = Enumerable.Range(0, workbook.NumberOfSheets).Select(workbook.GetSheetAt)
             .FirstOrDefault(s => s.SheetName.Trim().Equals("VENTAS", StringComparison.OrdinalIgnoreCase));
         if (sheet is null) return null;
-        var header = -1; Dictionary<string, int> columns = [];
         for (var index = 0; index <= Math.Min(15, sheet.LastRowNum); index++)
         {
             var candidate = sheet.GetRow(index); if (candidate is null) continue;
@@ -23,9 +22,15 @@ public static partial class ReportExcel
             if (!found.ContainsKey(SalesReportEngine.Normalize("NUMERO OP")) && found.TryGetValue("NUMERO_OP", out var op))
                 found[SalesReportEngine.Normalize("NUMERO OP")] = op;
             if (!OutputHeaders.Where(h => h != "NOMBRE").All(h => found.ContainsKey(SalesReportEngine.Normalize(h)))) continue;
-            header = index; columns = found; break;
+            return (sheet, index, found);
         }
-        if (header < 0) return null;
+        return null;
+    }
+
+    private static SalesReportData? ReadFinalWorkbook(XSSFWorkbook workbook, Guid sourceId, string fileName, string hash)
+    {
+        if (FindFinalHeader(workbook) is not { } location) return null;
+        var (sheet, header, columns) = location;
         var missingClientHeader = !columns.ContainsKey(SalesReportEngine.Normalize("NOMBRE"));
         var duplicateHeaders = sheet.GetRow(header).Cells.GroupBy(c => SalesReportEngine.Normalize(Text(c)))
             .Where(g => g.Key.Length > 0 && g.Count() > 1).Select(g => g.Key).ToHashSet();
