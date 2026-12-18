@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -16,7 +17,9 @@ using Portal.Domain.Commercial.Reports;
 using Portal.Domain.Commercial.Rmfc;
 using Portal.Infrastructure.Commercial.Rmfc;
 using Portal.Infrastructure.Commercial.Reports;
+using Portal.Infrastructure.Identity;
 using Portal.Infrastructure.Persistence;
+using Portal.Infrastructure.Persistence.Seeding;
 
 namespace Portal.IntegrationTests;
 
@@ -425,13 +428,28 @@ public sealed partial class CommercialProductionOrderEndpointsTests
         var gate = new RmfcSaveGate();
         await using var factory = new PortalApiFactory(postgresConnectionString: connection, saveInterceptor: gate,
             disableCommercialOutboxWorker: true, disableReportJobWorker: true);
+        var admin = (Id: Guid.NewGuid(), Document: $"9{Random.Shared.NextInt64(100000000, 999999999)}");
+        var email = $"rmfc-{admin.Id:N}@example.test";
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             await db.Database.EnsureDeletedAsync();
             await db.GetService<IMigrator>().MigrateAsync("20261006005436_AddCommercialReports");
+
+            // The current seeder needs CommercialReportWorkspaces, which did not
+            // exist in October. Only the report owner's identity is needed here.
+            var now = DateTimeOffset.UtcNow;
+            var owner = new ApplicationUser
+            {
+                Id = admin.Id, UserName = admin.Document, Email = email,
+                FirstName = "Comercial", LastName = "Administrador",
+                IsActive = true, MustChangePassword = false, CreatedAt = now, UpdatedAt = now
+            };
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            owner.PasswordHash = users.PasswordHasher.HashPassword(owner, Password);
+            var created = await users.CreateAsync(owner);
+            Assert.True(created.Succeeded, string.Join(", ", created.Errors.Select(error => error.Code)));
         }
-        var admin = await SeedSuperadminAsync(factory);
         // Seed only columns belonging to the old schema. Today's EF commercial
         // model/services cannot run against a deliberately older migration.
         var historicalId = Guid.NewGuid(); var salesId = Guid.NewGuid(); var sourceId = Guid.NewGuid();
@@ -468,6 +486,8 @@ public sealed partial class CommercialProductionOrderEndpointsTests
             Assert.Equal(historicalJson, (await db.OpReportRecords.SingleAsync(r => r.Id == historicalId)).DataJson);
             Assert.Equal(savedSalesJson, (await db.CommercialReports.SingleAsync(r => r.Id == salesId)).DataJson);
             Assert.Equal(bytesBeforeMigration, (await db.CommercialReportSources.SingleAsync(r => r.Id == sourceId)).OriginalBytes);
+            await scope.ServiceProvider.GetRequiredService<DatabaseSeeder>().SeedAsync(
+                new DatabaseSeedSettings(admin.Document, "Comercial", "Administrador", email));
         }
         using var a = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
         using var b = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
